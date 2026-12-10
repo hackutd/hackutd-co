@@ -11,6 +11,30 @@ const MODEL_PATH = "/models/sponsor-globe-flat-4.glb";
 const AUTO_ROTATION_SPEED = 0.3;
 const MAX_FRAME_DELTA = 1 / 30;
 const ROTATION_SMOOTHING = 0.08;
+const CAMERA_SMOOTHING = 0.06;
+// The globe turns slowly, so half the display rate is enough and halves its
+// GPU cost.
+const RENDER_FPS = 30;
+
+/** Per-frame easing factors are tuned for 60fps; this keeps their speed at any rate. */
+function smoothingFor(perFrameAt60: number, delta: number) {
+  const frames = Math.min(delta, MAX_FRAME_DELTA * 2) * 60;
+  return 1 - Math.pow(1 - perFrameAt60, frames);
+}
+
+/** Renders the on-demand canvas at RENDER_FPS while it is on screen. */
+function FrameDriver({ active }: { active: boolean }) {
+  const invalidate = useThree((state) => state.invalidate);
+
+  useEffect(() => {
+    if (!active) return;
+    invalidate();
+    const timer = window.setInterval(() => invalidate(), 1000 / RENDER_FPS);
+    return () => window.clearInterval(timer);
+  }, [active, invalidate]);
+
+  return null;
+}
 
 // Cylinder radius: MainRoom is ~37.7 after normalization. Place logos just outside.
 const LOGO_RADIUS = 45.0;
@@ -517,7 +541,8 @@ function TowerModel({ scrollProgressRef, dragOffsetRef, sponsors }: TowerScenePr
       Math.sin(target - smoothRotation.current),
       Math.cos(target - smoothRotation.current),
     );
-    smoothRotation.current += shortestRotationDelta * ROTATION_SMOOTHING;
+    smoothRotation.current +=
+      shortestRotationDelta * smoothingFor(ROTATION_SMOOTHING, delta);
 
     if (sponsorGroupRef.current) {
       sponsorGroupRef.current.rotation.y = smoothRotation.current;
@@ -576,8 +601,9 @@ function CameraRig({ scrollProgressRef }: { scrollProgressRef: React.RefObject<n
 
   const appliedBaseZ = useRef<number | null>(null);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const p = scrollProgressRef.current ?? 0;
+    const ease = smoothingFor(CAMERA_SMOOTHING, delta);
     if (appliedBaseZ.current !== baseZ) {
       const cam = camera as THREE.PerspectiveCamera;
       cam.near = baseZ / 100;
@@ -595,9 +621,9 @@ function CameraRig({ scrollProgressRef }: { scrollProgressRef: React.RefObject<n
       smoothLookY.current = targetLookY;
       initialized.current = true;
     } else {
-      smoothZ.current += (targetZ - smoothZ.current) * 0.06;
-      smoothY.current += (targetY - smoothY.current) * 0.06;
-      smoothLookY.current += (targetLookY - smoothLookY.current) * 0.06;
+      smoothZ.current += (targetZ - smoothZ.current) * ease;
+      smoothY.current += (targetY - smoothY.current) * ease;
+      smoothLookY.current += (targetLookY - smoothLookY.current) * ease;
     }
 
     camera.position.set(0, smoothY.current, smoothZ.current);
@@ -649,7 +675,7 @@ export default function ReunionTower({
         <Canvas
           dpr={1}
           gl={{
-            antialias: true,
+            antialias: false,
             alpha: true,
             powerPreference: "high-performance",
             stencil: false,
@@ -662,7 +688,7 @@ export default function ReunionTower({
             WebkitMaskImage:
               "linear-gradient(to bottom, black 90%, transparent 100%)",
           }}
-          frameloop={inView ? "always" : "never"}
+          frameloop="demand"
         >
           {/* The model carries its own flat gray colors and drawn edges, so a
               single flat ambient light is all it needs — directional lights and
@@ -678,6 +704,7 @@ export default function ReunionTower({
           </Suspense>
   
           <CameraRig scrollProgressRef={scrollProgressRef} />
+          <FrameDriver active={inView} />
         </Canvas>
       )}
     </div>

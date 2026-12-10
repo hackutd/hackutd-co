@@ -1,20 +1,20 @@
 import type { StaticImageData } from "next/image";
 import poyoRocket from "@/app/assets/timeline/poyo_rocket.webp";
-import hackutd2025Logo from "@/app/assets/timeline/logos/hackutd-2025.webp";
-import hackutd2024Logo from "@/app/assets/timeline/logos/hackutd-2024.webp";
-import hackutdX2023Logo from "@/app/assets/timeline/logos/hackutd-x-2023.webp";
-import axxess2023Logo from "@/app/assets/timeline/logos/axxess-2023.webp";
-import hackutdIx2022Logo from "@/app/assets/timeline/logos/hackutd-ix-2022.webp";
-import hackutdViii2021Logo from "@/app/assets/timeline/logos/hackutd-viii-2021.webp";
-import hackutdVii2021Logo from "@/app/assets/timeline/logos/hackutd-vii-2021.webp";
-import gamejam2020Logo from "@/app/assets/timeline/logos/gamejam-2020.webp";
-import hackutdVi2019Logo from "@/app/assets/timeline/logos/hackutd-vi-2019.webp";
-import hackutd2019Logo from "@/app/assets/timeline/logos/hackutd-2019.webp";
-import hacksForHumanity2018Logo from "@/app/assets/timeline/logos/hacks-for-humanity-2018.webp";
-import hackutd2018Logo from "@/app/assets/timeline/logos/hackutd-2018.webp";
-import hackutd2017Logo from "@/app/assets/timeline/logos/hackutd-2017.webp";
-import hackutd2016Logo from "@/app/assets/timeline/logos/hackutd-2016.webp";
-import hackutd2015Logo from "@/app/assets/timeline/logos/hackutd-2015.webp";
+import hackutd2025Logo from "@/app/assets/timeline/markers/hackutd-2025.webp";
+import hackutd2024Logo from "@/app/assets/timeline/markers/hackutd-2024.webp";
+import hackutdX2023Logo from "@/app/assets/timeline/markers/hackutd-x-2023.webp";
+import axxess2023Logo from "@/app/assets/timeline/markers/axxess-2023.webp";
+import hackutdIx2022Logo from "@/app/assets/timeline/markers/hackutd-ix-2022.webp";
+import hackutdViii2021Logo from "@/app/assets/timeline/markers/hackutd-viii-2021.webp";
+import hackutdVii2021Logo from "@/app/assets/timeline/markers/hackutd-vii-2021.webp";
+import gamejam2020Logo from "@/app/assets/timeline/markers/gamejam-2020.webp";
+import hackutdVi2019Logo from "@/app/assets/timeline/markers/hackutd-vi-2019.webp";
+import hackutd2019Logo from "@/app/assets/timeline/markers/hackutd-2019.webp";
+import hacksForHumanity2018Logo from "@/app/assets/timeline/markers/hacks-for-humanity-2018.webp";
+import hackutd2018Logo from "@/app/assets/timeline/markers/hackutd-2018.webp";
+import hackutd2017Logo from "@/app/assets/timeline/markers/hackutd-2017.webp";
+import hackutd2016Logo from "@/app/assets/timeline/markers/hackutd-2016.webp";
+import hackutd2015Logo from "@/app/assets/timeline/markers/hackutd-2015.webp";
 import hackutd2025Card from "@/app/assets/timeline/cards/hackutd-2025.png";
 import ripple2024Card from "@/app/assets/timeline/cards/ripple-2024.png";
 import hackutdX2023Card from "@/app/assets/timeline/cards/hackutd-x-2023.png";
@@ -74,6 +74,24 @@ export const ROCKET_SWEEP = {
   },
 } as const;
 
+/**
+ * The marker files in assets/timeline/markers are the logos with their drop
+ * shadow baked in by scripts/bake-marker-shadows.mjs. `pad` is the transparent
+ * margin the bake adds on every side, as a fraction of the logo's longer edge,
+ * and must match the script.
+ */
+export const MARKER_SHADOW = {
+  pad: 0.3,
+} as const;
+
+/** Pixel size of the logo inside a baked marker file, without its margin. */
+export function markerArtSize(image: StaticImageData) {
+  const pad =
+    (Math.max(image.width, image.height) * MARKER_SHADOW.pad) /
+    (1 + 2 * MARKER_SHADOW.pad);
+  return { width: image.width - 2 * pad, height: image.height - 2 * pad };
+}
+
 export type YearMarker = {
   year: string;
   name: string;
@@ -105,7 +123,7 @@ export const YEAR_MARKERS: YearMarker[] = [
   // anchor, where the plume is at its narrowest, so it takes the upper row: in
   // the lower one its labels would fall past the plume's edge on short screens.
   { year: "2025", name: "LOST IN THE PAGES",  date: "Fall 2025",   x: 450,  y: 148, image: hackutd2025Logo,          imageWidth: 70,  imageHeight: 80, card: hackutd2025Card,          href: "https://legend.hackutd.co/" },
-  { year: "2024", name: "RIPPLE EFFECT",      date: "Fall 2024",   x: 615,  y: 198, image: hackutd2024Logo,          imageWidth: 80 * (hackutd2024Logo.width / hackutd2024Logo.height), imageHeight: 80, card: ripple2024Card, href: "https://ripple.hackutd.co" },
+  { year: "2024", name: "RIPPLE EFFECT",      date: "Fall 2024",   x: 615,  y: 198, image: hackutd2024Logo,          imageWidth: 80 * (markerArtSize(hackutd2024Logo).width / markerArtSize(hackutd2024Logo).height), imageHeight: 80, card: ripple2024Card, href: "https://ripple.hackutd.co" },
   { year: "2023", name: "HACKUTD X",          date: "Fall 2023",   x: 780,  y: 148, image: hackutdX2023Logo,         imageWidth: 64,  imageHeight: 80, card: hackutdX2023Card,         href: "https://x.hackutd.co" },
   { year: "2023", name: "AXXESS HACKATHON",   date: "Spring 2023", x: 945,  y: 198, image: axxess2023Logo,           imageWidth: 100, imageHeight: 29, card: axxess2023Card,           href: "https://www.axxess.com/hackathon" },
   { year: "2022", name: "HACKUTD IX",         date: "Fall 2022",   x: 1110, y: 148, image: hackutdIx2022Logo,        imageWidth: 78,  imageHeight: 77, card: hackutdIx2022Card,        href: "https://ix.hackutd.co/" },
@@ -342,13 +360,3 @@ export const TRAIL_FLARE = {
   margin: 32,
 } as const;
 
-/**
- * Size of the desktop gradient canvas behind the plume, in SVG units, before it
- * is stretched to cover the whole plume. Fixed so the WebGL surface costs the
- * same no matter how far the plume grows, and kept at the plume's original
- * ~16:9 so the stretch reads as motion smear rather than a different gradient.
- * Mobile uses the native SVG gradient instead and never mounts this canvas.
- */
-export const TRAIL_GRADIENT = {
-  render: { width: 1600, height: 900 },
-} as const;

@@ -18,7 +18,6 @@ import {
   buildRibbonSegmentPath,
   clamp,
   interpolateSpineSample,
-  orbitGradientCoord,
   precomputeSpineSamples,
   roundCoord,
 } from "./cometGeometry";
@@ -31,7 +30,6 @@ export default function CometAnimation() {
   const revealMaskPathRef = useRef<SVGPathElement>(null);
   const cometGlowRef = useRef<SVGPathElement>(null);
   const starRef = useRef<SVGGElement>(null);
-  const gradientRef = useRef<SVGLinearGradientElement>(null);
 
   const isMobile = useIsMobile();
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -143,97 +141,6 @@ export default function CometAnimation() {
     },
   );
 
-  useGSAP(
-    () => {
-      const gradientEl = gradientRef.current;
-      const wrapper = wrapperRef.current;
-      if (!gradientEl || !wrapper) {
-        return;
-      }
-
-      const trigger = wrapper.closest("section") ?? wrapper.parentElement;
-
-      const { x1, y1, x2, y2, drift } = COMET_TUNING.gradient;
-
-      const setGradientEndpoints = (
-        nextX1: number,
-        nextY1: number,
-        nextX2: number,
-        nextY2: number,
-      ) => {
-        gradientEl.setAttribute("x1", String(roundCoord(nextX1)));
-        gradientEl.setAttribute("y1", String(roundCoord(nextY1)));
-        gradientEl.setAttribute("x2", String(roundCoord(nextX2)));
-        gradientEl.setAttribute("y2", String(roundCoord(nextY2)));
-      };
-
-      const resetGradientEndpoints = () => {
-        setGradientEndpoints(x1, y1, x2, y2);
-      };
-
-      // Phones hold the gradient still: each orbit step re-rasterises the
-      // masked comet across the whole viewport, every frame, for as long as the
-      // hero is on screen.
-      if (prefersReducedMotion || isMobile) {
-        resetGradientEndpoints();
-        return;
-      }
-
-      const setGradientOrbit = (progress: number) => {
-        const angle = progress * Math.PI * 2;
-
-        setGradientEndpoints(
-          orbitGradientCoord(x1, angle, drift.x1),
-          orbitGradientCoord(y1, angle, drift.y1),
-          orbitGradientCoord(x2, angle, drift.x2),
-          orbitGradientCoord(y2, angle, drift.y2),
-        );
-      };
-
-      setGradientOrbit(0);
-
-      // Moving the gradient invalidates a path behind a full-viewport
-      // feGaussianBlur, so every frame of this costs a large re-raster. Park it
-      // whenever the hero is off screen instead of paying for it page-wide.
-      const orbitState = { progress: 0 };
-      const orbit = gsap.to(orbitState, {
-        progress: 1,
-        duration: drift.duration,
-        ease: "none",
-        repeat: -1,
-        onUpdate: () => {
-          setGradientOrbit(orbitState.progress);
-        },
-        paused: true,
-      });
-
-      if (!trigger) {
-        orbit.play();
-        return;
-      }
-
-      const visibility = ScrollTrigger.create({
-        trigger,
-        start: "top bottom",
-        end: "bottom top",
-        onToggle: (self) => (self.isActive ? orbit.play() : orbit.pause()),
-      });
-
-      // The hero is on screen at load, so start the tween from its initial
-      // state rather than relying on onToggle firing for it.
-      if (visibility.isActive) {
-        orbit.play();
-      }
-    },
-    {
-      scope: wrapperRef,
-      dependencies: [isMobile, prefersReducedMotion],
-      // Crossing the breakpoint starts or stops the orbit, so the previous
-      // one has to be reverted rather than left running alongside.
-      revertOnUpdate: true,
-    },
-  );
-
   return (
     <div
       ref={wrapperRef}
@@ -246,8 +153,10 @@ export default function CometAnimation() {
         aria-hidden="true"
       >
         <defs>
+          {/* The gradient holds still: it fills a path behind a full-viewport
+              feGaussianBlur, so moving it re-rasterises that blur on every
+              frame for as long as the hero is on screen. */}
           <linearGradient
-            ref={gradientRef}
             id="cometGradient"
             x1={COMET_TUNING.gradient.x1}
             y1={COMET_TUNING.gradient.y1}
