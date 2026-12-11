@@ -17,7 +17,7 @@ const AUTO_ROTATION_SPEED = 0.3;
 const MAX_FRAME_DELTA = 1 / 30;
 const ROTATION_SMOOTHING = 0.08;
 
-// Logos ride just outside the glass band (radius 43, y 130–170 below).
+// Logos ride just outside the glass wall (radius ~44, GLASS_Y below).
 const LOGO_RADIUS = 45.0;
 const LOGO_OFFSET = 0.0; // Tiny offset to prevent z-fighting
 
@@ -43,20 +43,27 @@ const COLORS = {
   column: "#cbb189", // Concrete tan shafts
   columnBrace: "#b39d77", // Cross-braces between the columns
   drumTrim: "#c4ae87", // Concrete trim above/below the window band
-  drumBand: "#1d3a5c", // Deep navy glass band the logos ride on
   base: "#a3967f",
   ink: "#1f2226", // Outlines on the body
 };
 // Junction dots: warm gold-white like the real tower's LEDs, slight variance.
 const NODE_COLORS = ["#fff3d4", "#ffe9ae", "#ffd98a"];
 const NODE_COLOR_WEIGHTS = [0.55, 0.3, 0.15];
-// Window band extent in normalized world y — the drum spans ~115–193, and the
-// logo rows (142/160) sit inside the dark band.
-const BAND_Y: [number, number] = [118, 168];
-// Vertical pane divisions on the glass band — streaked like a curtain wall.
-const GLASS_PANES = 30;
+// Glass wall extent in normalized world y. The drum's straight 20-facet wall
+// runs 130–176; the flange below and the ring + roof above stay concrete.
+// Faces are sorted by centroid, so these sit just inside the wall's edges.
+const GLASS_Y: [number, number] = [131, 175];
+// Two panes per drum facet, so every other mullion lands on a facet corner.
+const GLASS_PANES = 40;
 const SPHERE_OPACITY = 0.9;
-const NODE_RADIUS = 0.3; // Raw model units — small white dots at bar junctions
+const NODE_RADIUS = 0.22; // Raw model units — small white dots at bar junctions
+// Every so often a dot facing the camera shines: a soft near-white halo
+// blooms over it and fades. A small pool caps how many shine at once.
+const TWINKLES_PER_SECOND = 2.5;
+const TWINKLE_DURATION = 1.2; // seconds
+const SHINE_COLOR = "#fffbe8";
+const SHINE_SIZE = 3.2; // Raw model units — halo diameter at full bloom
+const SHINE_POOL = 6;
 
 // ── Types ───────────────────────────────────────────────────
 interface SponsorPlacement {
@@ -490,16 +497,61 @@ interface SupportInfo {
   radius: number;
 }
 
-// All meshes, decoded + split into lattice (PlatonicSphere) vs body. The drum
-// gets cylindrical UVs so makeDrumTexture can paint the concrete trim and the
-// paneled glass band per-pixel — vertex colors are too coarse for panes. The
+// Splits the drum into its straight window wall (glass, with cylindrical UVs
+// for the pane maps) and the concrete flange, ring and roof around it.
+function splitDrum(
+  geo: THREE.BufferGeometry,
+): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const flat = geo.toNonIndexed();
+  flat.computeBoundingBox();
+  const bb = flat.boundingBox!;
+  const cx = (bb.min.x + bb.max.x) / 2;
+  const cz = (bb.min.z + bb.max.z) / 2;
+  const pos = flat.attributes.position;
+  const nor = flat.attributes.normal;
+  const glass = { p: [] as number[], n: [] as number[], uv: [] as number[] };
+  const trim = { p: [] as number[], n: [] as number[] };
+
+  for (let t = 0; t < pos.count; t += 3) {
+    const y =
+      ((pos.getY(t) + pos.getY(t + 1) + pos.getY(t + 2)) / 3) * NORM_SCALE -
+      CENTER_Y;
+    const out = y > GLASS_Y[0] && y < GLASS_Y[1] ? glass : trim;
+    const us: number[] = [];
+    for (let i = t; i < t + 3; i++) {
+      out.p.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      out.n.push(nor.getX(i), nor.getY(i), nor.getZ(i));
+      us.push(
+        (Math.atan2(pos.getZ(i) - cz, pos.getX(i) - cx) + Math.PI) /
+          (2 * Math.PI),
+      );
+    }
+    if (out === glass) {
+      // A face straddling the atan2 seam would smear every pane across itself.
+      const wrap = Math.max(...us) - Math.min(...us) > 0.5;
+      us.forEach((u) => glass.uv.push(wrap && u < 0.5 ? u + 1 : u, 0.5));
+    }
+  }
+  flat.dispose();
+
+  const build = (p: number[], n: number[], uv?: number[]) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(n, 3));
+    if (uv) g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  };
+  return [build(glass.p, glass.n, glass.uv), build(trim.p, trim.n)];
+}
+
+// All meshes, decoded + split into lattice (PlatonicSphere) vs body, with the
+// drum further split into glass wall and concrete trim (see splitDrum). The
 // sphere is recentred on the Y axis so globeRef spins it instead of orbiting it.
 function useTowerParts(): {
   body: TowerPart[];
   sphere: TowerPart[];
   supports: SupportInfo[];
   sphereCenter: [number, number];
-  drumBandV: [number, number];
 } {
   return useMemo(() => {
     const buf = b64ToArrayBuffer(TOWER_DATA);
@@ -507,7 +559,6 @@ function useTowerParts(): {
     const sphere: TowerPart[] = [];
     const supports: SupportInfo[] = [];
     const sphereCenter: [number, number] = [0, 0];
-    const drumBandV: [number, number] = [0, 1];
 
     for (const part of TOWER_PARTS) {
       const geo = new THREE.BufferGeometry();
@@ -537,23 +588,20 @@ function useTowerParts(): {
       }
 
       if (/mainroom/i.test(part.name)) {
-        geo.computeBoundingBox();
-        const bb = geo.boundingBox!;
-        const dcx = (bb.min.x + bb.max.x) / 2;
-        const dcz = (bb.min.z + bb.max.z) / 2;
-        // Where the glass band lands in drum-local v space.
-        const wMin = bb.min.y * NORM_SCALE - CENTER_Y;
-        const wMax = bb.max.y * NORM_SCALE - CENTER_Y;
-        drumBandV[0] = (BAND_Y[0] - wMin) / (wMax - wMin);
-        drumBandV[1] = (BAND_Y[1] - wMin) / (wMax - wMin);
-        const pos = geo.attributes.position;
-        const uvs = new Float32Array(part.vCount * 2);
-        for (let i = 0; i < part.vCount; i++) {
-          const theta = Math.atan2(pos.getZ(i) - dcz, pos.getX(i) - dcx);
-          uvs[i * 2] = (theta + Math.PI) / (2 * Math.PI);
-          uvs[i * 2 + 1] = (pos.getY(i) - bb.min.y) / (bb.max.y - bb.min.y);
+        const [glass, trim] = splitDrum(geo);
+        geo.dispose();
+        for (const [suffix, g] of [
+          ["glass", glass],
+          ["trim", trim],
+        ] as const) {
+          body.push({
+            name: `${part.name}_${suffix}`,
+            inSphere: false,
+            geo: g,
+            edges: new THREE.EdgesGeometry(g, 25),
+          });
         }
-        geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+        continue;
       }
 
       if (/^support/i.test(part.name)) {
@@ -575,57 +623,98 @@ function useTowerParts(): {
       const entry = { name: part.name, inSphere: part.inSphere, geo, edges };
       (part.inSphere ? sphere : body).push(entry);
     }
-    return { body, sphere, supports, sphereCenter, drumBandV };
+    return { body, sphere, supports, sphereCenter };
   }, []);
 }
 
-// Painted drum skin: concrete trim everywhere except the window band, which
-// gets navy glass with a sky sheen, a reflection streak per pane, and dark
-// mullions — the flat illustration's curtain wall. v0/v1 is the band's span
-// in drum-local v space (v runs bottom → top, canvas rows run down).
-function makeDrumTexture(v0: number, v1: number): THREE.CanvasTexture {
-  const W = 720;
-  const H = 192;
+// Curtain-wall pane maps for the glass: each pane a slightly different navy
+// (real glazing never matches perfectly) framed by aluminium mullions, plus a
+// per-pane roughness so neighbouring panes blur the reflection differently.
+// The wall only needs u, so both maps are a single pixel row.
+function makeGlassMaps(): {
+  color: THREE.CanvasTexture;
+  rough: THREE.CanvasTexture;
+} {
+  const W = 4096; // wide so a 1px mullion is a hairline on the drum
+  const colorCanvas = document.createElement("canvas");
+  const roughCanvas = document.createElement("canvas");
+  colorCanvas.width = roughCanvas.width = W;
+  colorCanvas.height = roughCanvas.height = 1;
+  const c = colorCanvas.getContext("2d")!;
+  const r = roughCanvas.getContext("2d")!;
+  const rand = seededRandom(1985);
+  const paneW = W / GLASS_PANES;
+
+  for (let p = 0; p < GLASS_PANES; p++) {
+    const x0 = Math.round(p * paneW);
+    const x1 = Math.round((p + 1) * paneW);
+    c.fillStyle = `hsl(${206 + rand() * 6} 55% ${28 + rand() * 6}%)`;
+    c.fillRect(x0, 0, x1 - x0, 1);
+    const g = Math.round(12 + rand() * 38); // roughness ~0.05–0.2
+    r.fillStyle = `rgb(${g},${g},${g})`;
+    r.fillRect(x0, 0, x1 - x0, 1);
+    // Mullion on the pane's leading edge, heavier on the facet corners.
+    const w = p % 2 === 0 ? 2 : 1;
+    c.fillStyle = "#9aa3ad";
+    c.fillRect(x0, 0, w, 1);
+    r.fillStyle = "rgb(110,110,110)";
+    r.fillRect(x0, 0, w, 1);
+  }
+
+  const color = new THREE.CanvasTexture(colorCanvas);
+  color.colorSpace = THREE.SRGBColorSpace;
+  const rough = new THREE.CanvasTexture(roughCanvas);
+  for (const t of [color, rough]) {
+    t.wrapS = THREE.RepeatWrapping; // seam faces run u past 1
+    t.anisotropy = 4;
+  }
+  return { color, rough };
+}
+
+// Equirect sky the glass reflects: the section's lavender/pink wash up top, a
+// bright horizon with a hazy skyline, and dark ground below. Each flat drum
+// facet catches a different slice of it, like the panes of a real tower.
+function makeSkyEnv(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 256;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d")!;
 
-  ctx.fillStyle = COLORS.drumTrim;
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#9d93d8");
+  sky.addColorStop(0.3, "#d9b8e0");
+  sky.addColorStop(0.46, "#f7dfe6");
+  sky.addColorStop(0.5, "#fff4ec");
+  sky.addColorStop(0.53, "#6e6670");
+  sky.addColorStop(1, "#1e1b20");
+  ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
-  const yTop = Math.max(0, Math.round(H * (1 - v1)));
-  const yBot = Math.min(H, Math.round(H * (1 - v0)));
-  const bandH = Math.max(1, yBot - yTop);
+  const rand = seededRandom(214);
+  for (let i = 0; i < 12; i++) {
+    const x = rand() * W;
+    const y = H * (0.1 + rand() * 0.3);
+    const rad = 25 + rand() * 50;
+    const cloud = ctx.createRadialGradient(x, y, 0, x, y, rad);
+    cloud.addColorStop(0, "rgba(255,250,252,0.5)");
+    cloud.addColorStop(1, "rgba(255,250,252,0)");
+    ctx.fillStyle = cloud;
+    ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
 
-  const sky = ctx.createLinearGradient(0, yTop, 0, yBot);
-  sky.addColorStop(0, "#3d5d85");
-  sky.addColorStop(0.4, COLORS.drumBand);
-  sky.addColorStop(1, "#12273f");
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, yTop, W, bandH);
-
-  const paneW = W / GLASS_PANES;
-  for (let p = 0; p < GLASS_PANES; p++) {
-    const x0 = p * paneW;
-    const streak = ctx.createLinearGradient(x0, 0, x0 + paneW * 0.2, 0);
-    streak.addColorStop(0, "rgba(125,156,192,0.95)");
-    streak.addColorStop(1, "rgba(125,156,192,0)");
-    ctx.fillStyle = streak;
-    ctx.fillRect(x0, yTop, paneW * 0.2, bandH);
-    const sheen = ctx.createLinearGradient(x0, 0, x0 + paneW, 0);
-    sheen.addColorStop(0, "rgba(125,156,192,0)");
-    sheen.addColorStop(0.55, "rgba(125,156,192,0.15)");
-    sheen.addColorStop(1, "rgba(125,156,192,0)");
-    ctx.fillStyle = sheen;
-    ctx.fillRect(x0, yTop, paneW, bandH);
-    ctx.fillStyle = "rgba(10,22,36,0.85)";
-    ctx.fillRect(x0 + paneW - 2, yTop, 2, bandH);
+  ctx.fillStyle = "rgba(70,62,84,0.7)";
+  for (let x = 0; x < W;) {
+    const w = 6 + rand() * 18;
+    const h = 4 + rand() * rand() * 30;
+    ctx.fillRect(x, H * 0.5 - h, w, h);
+    x += w + rand() * 6;
   }
 
   const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
@@ -661,9 +750,29 @@ function useToonRamp() {
   }, []);
 }
 
+// Soft round glow for a shining dot: a bright core falling off to nothing,
+// white so SHINE_COLOR tints it.
+function makeShineTexture(): THREE.CanvasTexture {
+  const S = 64;
+  const c = S / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = S;
+  const ctx = canvas.getContext("2d")!;
+  const glow = ctx.createRadialGradient(c, c, 0, c, c, c);
+  glow.addColorStop(0, "rgba(255,255,255,0.75)");
+  glow.addColorStop(0.15, "rgba(255,255,255,0.6)");
+  glow.addColorStop(0.4, "rgba(255,255,255,0.3)");
+  glow.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, S, S);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 // The lattice ball: the GLB's PlatonicSphere mesh with slightly transparent
-// toon bars plus white dots on every junction. Rides globeRef so it can
-// counter-rotate against the sponsor ring.
+// toon bars plus white dots on every junction, a visible one now and then
+// shining. Rides globeRef so it can counter-rotate against the sponsor ring.
 function LatticeBall({
   sphere,
   nodes,
@@ -676,6 +785,11 @@ function LatticeBall({
   materialsRef: React.MutableRefObject<THREE.Material[]>;
 }) {
   const nodesRef = useRef<THREE.InstancedMesh>(null);
+  const shineRefs = useRef<(THREE.Sprite | null)[]>([]);
+  // Per pool slot: when its shine started (-1 = free) and which dot it's on.
+  const shineSlots = useRef(
+    Array.from({ length: SHINE_POOL }, () => ({ start: -1, node: 0 })),
+  );
 
   const mats = useMemo(
     () => ({
@@ -696,6 +810,37 @@ function LatticeBall({
     }),
     [ramp],
   );
+
+  const shine = useMemo(() => {
+    const texture = makeShineTexture();
+    const materials = Array.from(
+      { length: SHINE_POOL },
+      () =>
+        new THREE.SpriteMaterial({
+          map: texture,
+          color: SHINE_COLOR,
+          transparent: true,
+          depthWrite: false,
+          opacity: 0,
+        }),
+    );
+    return { texture, materials };
+  }, []);
+  useEffect(
+    () => () => {
+      shine.texture.dispose();
+      shine.materials.forEach((m) => m.dispose());
+    },
+    [shine],
+  );
+
+  // The ball's middle in local space, to tell camera-facing dots from ones
+  // on the far side.
+  const ballCenterY = useMemo(() => {
+    let sum = 0;
+    for (let i = 1; i < nodes.length; i += 3) sum += nodes[i];
+    return sum / (nodes.length / 3);
+  }, [nodes]);
 
   const nodeGeo = useMemo(
     () => new THREE.SphereGeometry(NODE_RADIUS, 8, 6),
@@ -736,6 +881,54 @@ function LatticeBall({
     }
   }, [nodes]);
 
+  useFrame(({ clock, camera }, delta) => {
+    const mesh = nodesRef.current;
+    if (!mesh) return;
+    const t = clock.elapsedTime;
+    const slots = shineSlots.current;
+
+    const free = slots.find((slot) => slot.start < 0);
+    if (
+      free &&
+      Math.random() < TWINKLES_PER_SECOND * Math.min(delta, MAX_FRAME_DELTA)
+    ) {
+      // Try a few random dots; take the first on the near side and in frame.
+      const center = mesh.localToWorld(new THREE.Vector3(0, ballCenterY, 0));
+      const toCam = camera.position.clone().sub(center).normalize();
+      const dot = new THREE.Vector3();
+      for (let tries = 0; tries < 12; tries++) {
+        const i = Math.floor(Math.random() * (nodes.length / 3));
+        mesh.localToWorld(
+          dot.set(nodes[i * 3], nodes[i * 3 + 1], nodes[i * 3 + 2]),
+        );
+        const facing = dot.clone().sub(center).normalize().dot(toCam) > 0.3;
+        const ndc = dot.project(camera);
+        if (facing && Math.abs(ndc.x) < 0.9 && Math.abs(ndc.y) < 0.9) {
+          free.start = t;
+          free.node = i;
+          break;
+        }
+      }
+    }
+
+    slots.forEach((slot, k) => {
+      const sprite = shineRefs.current[k];
+      if (!sprite) return;
+      const p = slot.start < 0 ? 1 : (t - slot.start) / TWINKLE_DURATION;
+      if (p >= 1) {
+        slot.start = -1;
+        sprite.visible = false;
+        return;
+      }
+      const bloom = Math.sin(Math.PI * p);
+      const i = slot.node;
+      sprite.visible = true;
+      sprite.position.set(nodes[i * 3], nodes[i * 3 + 1], nodes[i * 3 + 2]);
+      sprite.scale.setScalar(SHINE_SIZE * (0.5 + 0.5 * bloom));
+      (sprite.material as THREE.SpriteMaterial).opacity = bloom * bloom;
+    });
+  });
+
   return (
     <>
       {sphere.map((p) => (
@@ -757,46 +950,69 @@ function LatticeBall({
         args={[nodeGeo, mats.node, nodes.length / 3]}
         renderOrder={3}
       />
+      {shine.materials.map((material, k) => (
+        <sprite
+          key={k}
+          ref={(el) => {
+            shineRefs.current[k] = el;
+          }}
+          material={material}
+          visible={false}
+          // Drawn before the dots (order 3) so each dot stays crisp on its glow.
+          renderOrder={2.5}
+        />
+      ))}
     </>
   );
 }
 
-// Body meshes — columns, drum, base. Toon shaded, ink outlines.
+// Body meshes — columns, drum trim, base toon shaded with ink outlines; the
+// drum's window wall is reflective PBR glass.
 function TowerBody({
   body,
   ramp,
-  drumBandV,
 }: {
   body: TowerPart[];
   ramp: THREE.DataTexture;
-  drumBandV: [number, number];
 }) {
   const mats = useMemo(() => {
-    const drumTex = makeDrumTexture(drumBandV[0], drumBandV[1]);
+    const glassMaps = makeGlassMaps();
+    const skyEnv = makeSkyEnv();
     return {
       column: new THREE.MeshToonMaterial({
         color: COLORS.column,
         gradientMap: ramp,
       }),
-      drum: new THREE.MeshToonMaterial({
-        color: "#ffffff",
-        map: drumTex,
+      drumTrim: new THREE.MeshToonMaterial({
+        color: COLORS.drumTrim,
         gradientMap: ramp,
+      }),
+      // Tinted reflective glass: the metalness tints the sky reflection navy,
+      // the clearcoat adds the bright fresnel sheen toward the drum's edges.
+      glass: new THREE.MeshPhysicalMaterial({
+        color: "#ffffff",
+        map: glassMaps.color,
+        roughness: 1, // scaled per pane by roughnessMap
+        roughnessMap: glassMaps.rough,
+        metalness: 0.6,
+        envMap: skyEnv,
+        envMapIntensity: 1.1,
+        clearcoat: 1,
+        clearcoatRoughness: 0.03,
       }),
       base: new THREE.MeshToonMaterial({
         color: COLORS.base,
         gradientMap: ramp,
       }),
       edge: new THREE.LineBasicMaterial({ color: COLORS.ink }),
-      drumTex,
+      glassColor: glassMaps.color,
+      glassRough: glassMaps.rough,
+      skyEnv,
     };
-  }, [ramp, drumBandV]);
+  }, [ramp]);
   useEffect(
     () => () => {
-      mats.drumTex.dispose();
-      Object.values(mats).forEach((m) => {
-        if (m instanceof THREE.Material) m.dispose();
-      });
+      Object.values(mats).forEach((m) => m.dispose());
     },
     [mats],
   );
@@ -804,9 +1020,11 @@ function TowerBody({
   const matFor = (name: string) =>
     /support/i.test(name)
       ? mats.column
-      : /mainroom/i.test(name)
-        ? mats.drum
-        : mats.base;
+      : /mainroom.*_glass$/i.test(name)
+        ? mats.glass
+        : /mainroom/i.test(name)
+          ? mats.drumTrim
+          : mats.base;
 
   return (
     <>
@@ -939,7 +1157,7 @@ function TowerModel({
   // Static layout of slots
   const placements = useMemo(() => generateSlots(), []);
 
-  const { body, sphere, supports, sphereCenter, drumBandV } = useTowerParts();
+  const { body, sphere, supports, sphereCenter } = useTowerParts();
   const ramp = useToonRamp();
   const latticeNodes = useMemo(
     () => decodeLatticeNodes(sphereCenter),
@@ -995,7 +1213,7 @@ function TowerModel({
         position={[0, -CENTER_Y, 0]}
         rotation={[0, Math.PI + THREE.MathUtils.degToRad(10), 0]}
       >
-        <TowerBody body={body} ramp={ramp} drumBandV={drumBandV} />
+        <TowerBody body={body} ramp={ramp} />
         <ConnectorBars supports={supports} ramp={ramp} />
         <group ref={globeRef}>
           {/* renderOrder 3 puts the lattice in front of the logos (order 2) */}
