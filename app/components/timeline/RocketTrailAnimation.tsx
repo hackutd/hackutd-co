@@ -32,7 +32,6 @@ import {
   TRAIL_VIEWBOX,
   TRAIL_WAVE,
   YEAR_MARKERS,
-  markerArtSize,
 } from "./sceneConfig";
 
 configureScrollTrigger();
@@ -518,16 +517,6 @@ export default function RocketTrailAnimation() {
               // children use group-relative coords (origin = marker center).
               const imageWidth = marker.imageWidth * markerImageScale;
               const imageHeight = marker.imageHeight * markerImageScale;
-              // The marker files carry a baked drop shadow in a transparent
-              // margin, so the artwork itself is the file minus that margin.
-              // It is fitted into the configured box and the margin overhangs.
-              const art = markerArtSize(marker.image);
-              const artFit = Math.min(
-                imageWidth / art.width,
-                imageHeight / art.height,
-              );
-              const drawWidth = marker.image.width * artFit;
-              const drawHeight = marker.image.height * artFit;
               const labelBaseY = imageHeight / 2 + yearFontSize * 1.2;
               // One padded, invisible hit area covering the artwork and both
               // labels. Hovering is then a question of being near the marker
@@ -553,10 +542,10 @@ export default function RocketTrailAnimation() {
                   />
                   <image
                     href={marker.image.src}
-                    x={-drawWidth / 2}
-                    y={-drawHeight / 2}
-                    width={drawWidth}
-                    height={drawHeight}
+                    x={-imageWidth / 2}
+                    y={-imageHeight / 2}
+                    width={imageWidth}
+                    height={imageHeight}
                     preserveAspectRatio="xMidYMid meet"
                   />
                   <text
@@ -633,7 +622,7 @@ export default function RocketTrailAnimation() {
               <p className="text-sm font-semibold text-foreground">
                 {hoveredMarker.name}
               </p>
-              <p className="text-[0.7rem] uppercase tracking-[0.18em] text-foreground/40">
+              <p className="text-[0.7rem] tracking-[0.18em] text-foreground/40">
                 {hoveredMarker.date}
               </p>
             </div>

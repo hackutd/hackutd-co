@@ -3,9 +3,12 @@
 import { useRef, useMemo, useEffect, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { getImageProps, type StaticImageData } from "next/image";
 import { useNearViewport } from "@/app/hooks/useNearViewport";
 import { useIsMobile } from "@/app/hooks/useIsMobile";
+import { SECTION_GRADIENT_LABEL } from "../background/sceneConfig";
+import { TOWER_CAMERA } from "./sceneConfig";
 import {
   TOWER_BOUNDS,
   TOWER_DATA,
@@ -15,7 +18,6 @@ import {
 
 const AUTO_ROTATION_SPEED = 0.3;
 const MAX_FRAME_DELTA = 1 / 30;
-const ROTATION_SMOOTHING = 0.08;
 
 // Logos ride just outside the glass wall (radius ~44, GLASS_Y below).
 const LOGO_RADIUS = 45.0;
@@ -81,8 +83,6 @@ interface SponsorData {
 }
 
 interface TowerSceneProps {
-  scrollProgressRef: React.RefObject<number>;
-  dragOffsetRef: React.RefObject<number>;
   sponsors: SponsorData[];
 }
 
@@ -129,15 +129,9 @@ function generateSlots(): SponsorPlacement[] {
 // Three.js TextureLoader rasterizes SVGs via <img>. If the SVG has no explicit
 // width/height attributes (only viewBox), the browser produces a 0×0 bitmap,
 // causing "texSubImage2D: bad image data" / "Texture is immutable" WebGL errors.
-// This hook fetches the raw SVG text, injects concrete pixel dimensions derived
-// from the viewBox, and returns stable object-URLs safe to pass to TextureLoader.
+// This fetches the raw SVG text, injects concrete pixel dimensions derived from
+// the viewBox, and returns an object URL loadCappedTexture can draw from.
 const SVG_RASTER_SIZE = 512; // px — enough for crisp logos on the tower
-
-// 1x1 transparent PNG. Substituted for any logo URL that fails to load so a
-// single broken asset can't take the whole batch down with it (the alphaTest
-// in the logo material makes it render as invisible).
-const PLACEHOLDER_TEXTURE_URL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
 async function patchSvgUrl(url: string): Promise<string> {
   if (!url.toLowerCase().endsWith(".svg")) return url;
@@ -185,56 +179,6 @@ async function patchSvgUrl(url: string): Promise<string> {
   }
 }
 
-// Resolves to the original URL if the browser can load it as an image,
-// otherwise to a transparent placeholder (e.g. 404s on case-sensitive hosts).
-function loadableOrPlaceholder(url: string): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve(url);
-    img.onerror = () => {
-      console.warn("[sponsor logo] Failed to load, hiding logo:", url);
-      resolve(PLACEHOLDER_TEXTURE_URL);
-    };
-    img.src = url;
-  });
-}
-
-// Patches all SVG URLs in a list before they reach TextureLoader.
-// Returns null while async patching is in progress so the caller can wait.
-function usePatchedSvgUrls(urls: string[]): string[] | null {
-  const [patchedUrls, setPatchedUrls] = useState<string[] | null>(null);
-  const urlKey = urls.join("|");
-
-  useEffect(() => {
-    setPatchedUrls(null);
-    let cancelled = false;
-    const createdObjectUrls: string[] = [];
-
-    Promise.all(
-      urls.map((u) => patchSvgUrl(u).then(loadableOrPlaceholder)),
-    ).then((results) => {
-      if (cancelled) {
-        results.forEach((r) => {
-          if (r.startsWith("blob:")) URL.revokeObjectURL(r);
-        });
-        return;
-      }
-      results.forEach((r) => {
-        if (r.startsWith("blob:")) createdObjectUrls.push(r);
-      });
-      setPatchedUrls(results);
-    });
-
-    return () => {
-      cancelled = true;
-      createdObjectUrls.forEach((u) => URL.revokeObjectURL(u));
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [urlKey]);
-
-  return patchedUrls;
-}
-
 // ── Capped logo textures ────────────────────────────────────
 // Sponsor logos ship at their source resolution — up to 2000px on the long
 // edge — but on the tower each is drawn on an arc roughly 200px wide. Handed
@@ -252,10 +196,8 @@ const MAX_LOGO_TEX = 256;
 const logoTextureUrl = (logo: StaticImageData) =>
   getImageProps({ src: logo, alt: "", width: MAX_LOGO_TEX / 2 }).props.src;
 
-// Keyed by source URL and never evicted, standing in for the global cache
-// useLoader used to provide: the canvas unmounts and remounts every time the
-// tower leaves and re-enters its viewport margin, and re-decoding every logo
-// on each pass would cost more than holding the textures does.
+// Keyed by source URL and never evicted, so each logo is fetched, patched and
+// decoded once per page however often the canvas is rebuilt.
 const cappedTextureCache = new Map<string, Promise<THREE.Texture>>();
 
 /** A 1x1 transparent texture — alphaTest in the logo material hides it. */
@@ -272,44 +214,55 @@ function loadCappedTexture(url: string): Promise<THREE.Texture> {
     return cached;
   }
 
-  const pending = new Promise<THREE.Texture>((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
+  const pending = patchSvgUrl(url).then(
+    (src) =>
+      new Promise<THREE.Texture>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        // The blob holds a patched SVG copy; once decoded it is not needed.
+        const release = () => {
+          if (src.startsWith("blob:")) URL.revokeObjectURL(src);
+        };
 
-    img.onload = () => {
-      const longEdge = Math.max(img.width, img.height);
-      if (!longEdge) {
-        resolve(blankTexture());
-        return;
-      }
+        img.onload = () => {
+          release();
+          const longEdge = Math.max(img.width, img.height);
+          if (!longEdge) {
+            resolve(blankTexture());
+            return;
+          }
 
-      const scale = Math.min(1, MAX_LOGO_TEX / longEdge);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
+          const scale = Math.min(1, MAX_LOGO_TEX / longEdge);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
 
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        resolve(blankTexture());
-        return;
-      }
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(blankTexture());
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      const texture = new THREE.CanvasTexture(canvas);
-      // colorSpace is deliberately left at the Texture default (NoColorSpace) —
-      // the brightness/saturation constants in useWhiteDiscardMaterial are
-      // tuned against it.
-      texture.anisotropy = 4;
-      resolve(texture);
-    };
+          const texture = new THREE.CanvasTexture(canvas);
+          // colorSpace is deliberately left at the Texture default (NoColorSpace) —
+          // the brightness/saturation constants in useWhiteDiscardMaterial are
+          // tuned against it.
+          texture.anisotropy = 4;
+          resolve(texture);
+        };
 
-    img.onerror = () => {
-      console.warn("[sponsor logo] Failed to decode, hiding logo:", url);
-      resolve(blankTexture());
-    };
+        // A broken logo (say a 404 on a case-sensitive host) becomes a blank
+        // texture rather than taking the rest of the set down with it.
+        img.onerror = () => {
+          release();
+          console.warn("[sponsor logo] Failed to load, hiding logo:", url);
+          resolve(blankTexture());
+        };
 
-    img.src = url;
-  });
+        img.src = src;
+      }),
+  );
 
   cappedTextureCache.set(url, pending);
   return pending;
@@ -319,16 +272,11 @@ function loadCappedTexture(url: string): Promise<THREE.Texture> {
  * Loads every logo through loadCappedTexture, preserving URL order so slot
  * indices still line up with the sponsor list. Null until the set is complete.
  */
-function useCappedTextures(urls: string[] | null): THREE.Texture[] | null {
+function useCappedTextures(urls: string[]): THREE.Texture[] | null {
   const [textures, setTextures] = useState<THREE.Texture[] | null>(null);
-  const urlKey = urls?.join("|") ?? "";
+  const urlKey = urls.join("|");
 
   useEffect(() => {
-    if (!urls) {
-      setTextures(null);
-      return;
-    }
-
     let cancelled = false;
     Promise.all(urls.map(loadCappedTexture)).then((loaded) => {
       if (!cancelled) {
@@ -429,8 +377,9 @@ function SponsorLogo({
 
   useEffect(() => () => arcGeo.dispose(), [arcGeo]);
 
-  // Shared material for this slot
+  // One material per logo shown; the one swapped out is released with it.
   const material = useWhiteDiscardMaterial(texture);
+  useEffect(() => () => material.dispose(), [material]);
 
   useFrame(() => {
     const worldTheta = placement.theta + groupRotationRef.current;
@@ -547,84 +496,99 @@ function splitDrum(
 // All meshes, decoded + split into lattice (PlatonicSphere) vs body, with the
 // drum further split into glass wall and concrete trim (see splitDrum). The
 // sphere is recentred on the Y axis so globeRef spins it instead of orbiting it.
-function useTowerParts(): {
+type TowerParts = {
   body: TowerPart[];
   sphere: TowerPart[];
   supports: SupportInfo[];
   sphereCenter: [number, number];
-} {
-  return useMemo(() => {
-    const buf = b64ToArrayBuffer(TOWER_DATA);
-    const body: TowerPart[] = [];
-    const sphere: TowerPart[] = [];
-    const supports: SupportInfo[] = [];
-    const sphereCenter: [number, number] = [0, 0];
+};
 
-    for (const part of TOWER_PARTS) {
-      const geo = new THREE.BufferGeometry();
-      const positions = decodePositions(buf, part.posOff, part.vCount);
-      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      if (part.normOff >= 0) {
-        const q = new Int8Array(buf, part.normOff, part.vCount * 3);
-        const nor = new Float32Array(part.vCount * 3);
-        for (let i = 0; i < nor.length; i++) nor[i] = q[i] / 127;
-        geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-      } else {
-        geo.computeVertexNormals();
-      }
-      geo.setIndex(
-        new THREE.BufferAttribute(
-          new Uint16Array(buf, part.idxOff, part.iCount),
-          1,
-        ),
-      );
+function buildTowerParts(): TowerParts {
+  const buf = b64ToArrayBuffer(TOWER_DATA);
+  const body: TowerPart[] = [];
+  const sphere: TowerPart[] = [];
+  const supports: SupportInfo[] = [];
+  const sphereCenter: [number, number] = [0, 0];
 
-      if (part.inSphere) {
-        geo.computeBoundingBox();
-        const bb = geo.boundingBox!;
-        sphereCenter[0] = (bb.min.x + bb.max.x) / 2;
-        sphereCenter[1] = (bb.min.z + bb.max.z) / 2;
-        geo.translate(-sphereCenter[0], 0, -sphereCenter[1]);
-      }
+  for (const part of TOWER_PARTS) {
+    const geo = new THREE.BufferGeometry();
+    const positions = decodePositions(buf, part.posOff, part.vCount);
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    if (part.normOff >= 0) {
+      const q = new Int8Array(buf, part.normOff, part.vCount * 3);
+      const nor = new Float32Array(part.vCount * 3);
+      for (let i = 0; i < nor.length; i++) nor[i] = q[i] / 127;
+      geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+    } else {
+      geo.computeVertexNormals();
+    }
+    geo.setIndex(
+      new THREE.BufferAttribute(
+        new Uint16Array(buf, part.idxOff, part.iCount),
+        1,
+      ),
+    );
 
-      if (/mainroom/i.test(part.name)) {
-        const [glass, trim] = splitDrum(geo);
-        geo.dispose();
-        for (const [suffix, g] of [
-          ["glass", glass],
-          ["trim", trim],
-        ] as const) {
-          body.push({
-            name: `${part.name}_${suffix}`,
-            inSphere: false,
-            geo: g,
-            edges: new THREE.EdgesGeometry(g, 25),
-          });
-        }
-        continue;
-      }
+    if (part.inSphere) {
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      sphereCenter[0] = (bb.min.x + bb.max.x) / 2;
+      sphereCenter[1] = (bb.min.z + bb.max.z) / 2;
+      geo.translate(-sphereCenter[0], 0, -sphereCenter[1]);
+    }
 
-      if (/^support/i.test(part.name)) {
-        geo.computeBoundingBox();
-        const bb = geo.boundingBox!;
-        supports.push({
-          cx: (bb.min.x + bb.max.x) / 2,
-          cz: (bb.min.z + bb.max.z) / 2,
-          yMin: bb.min.y,
-          yMax: bb.max.y,
-          radius: Math.min(
-            (bb.max.x - bb.min.x) / 2,
-            (bb.max.z - bb.min.z) / 2,
-          ),
+    if (/mainroom/i.test(part.name)) {
+      const [glass, trim] = splitDrum(geo);
+      geo.dispose();
+      for (const [suffix, g] of [
+        ["glass", glass],
+        ["trim", trim],
+      ] as const) {
+        body.push({
+          name: `${part.name}_${suffix}`,
+          inSphere: false,
+          geo: g,
+          edges: new THREE.EdgesGeometry(g, 25),
         });
       }
-
-      const edges = new THREE.EdgesGeometry(geo, part.inSphere ? 55 : 25);
-      const entry = { name: part.name, inSphere: part.inSphere, geo, edges };
-      (part.inSphere ? sphere : body).push(entry);
+      continue;
     }
-    return { body, sphere, supports, sphereCenter };
-  }, []);
+
+    if (/^support/i.test(part.name)) {
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      supports.push({
+        cx: (bb.min.x + bb.max.x) / 2,
+        cz: (bb.min.z + bb.max.z) / 2,
+        yMin: bb.min.y,
+        yMax: bb.max.y,
+        radius: Math.min(
+          (bb.max.x - bb.min.x) / 2,
+          (bb.max.z - bb.min.z) / 2,
+        ),
+      });
+    }
+
+    const edges = new THREE.EdgesGeometry(geo, part.inSphere ? 55 : 25);
+    const entry = { name: part.name, inSphere: part.inSphere, geo, edges };
+    (part.inSphere ? sphere : body).push(entry);
+  }
+  return { body, sphere, supports, sphereCenter };
+}
+
+// Decoding plus edge-building is a visible stall on the main thread, so it runs
+// once per page, in idle time right after this chunk loads, and every remount
+// of the canvas reuses it. Geometry disposed with an old canvas re-uploads into
+// the next one.
+let towerPartsCache: TowerParts | null = null;
+const getTowerParts = () => (towerPartsCache ??= buildTowerParts());
+
+if (typeof window !== "undefined") {
+  if ("requestIdleCallback" in window) {
+    window.requestIdleCallback(getTowerParts);
+  } else {
+    setTimeout(getTowerParts, 200);
+  }
 }
 
 // Curtain-wall pane maps for the glass: each pane a slightly different navy
@@ -777,12 +741,10 @@ function LatticeBall({
   sphere,
   nodes,
   ramp,
-  materialsRef,
 }: {
   sphere: TowerPart[];
   nodes: Float32Array;
   ramp: THREE.DataTexture;
-  materialsRef: React.MutableRefObject<THREE.Material[]>;
 }) {
   const nodesRef = useRef<THREE.InstancedMesh>(null);
   const shineRefs = useRef<(THREE.Sprite | null)[]>([]);
@@ -847,13 +809,13 @@ function LatticeBall({
     [],
   );
 
-  useEffect(() => {
-    materialsRef.current = [mats.lattice, mats.edge, mats.node];
-    return () => {
+  useEffect(
+    () => () => {
       Object.values(mats).forEach((m) => m.dispose());
       nodeGeo.dispose();
-    };
-  }, [mats, nodeGeo, materialsRef]);
+    },
+    [mats, nodeGeo],
+  );
 
   useEffect(() => {
     const m = new THREE.Matrix4();
@@ -1039,7 +1001,8 @@ function TowerBody({
 
 // Horizontal struts tying the three column shafts together — the real
 // tower's legs are braced this way. Cylinders span each pair of supports,
-// end points pulled 3/4 of the way into each column surface.
+// end points pulled 3/4 of the way into each column surface. All of them are
+// merged into one mesh and one outline: two draw calls instead of two a strut.
 function ConnectorBars({
   supports,
   ramp,
@@ -1065,9 +1028,8 @@ function ConnectorBars({
   );
 
   const bars = useMemo(() => {
-    const list: { geo: THREE.CylinderGeometry; edges: THREE.EdgesGeometry }[] =
-      [];
-    if (supports.length < 2) return list;
+    const list: THREE.CylinderGeometry[] = [];
+    if (supports.length < 2) return null;
     const pairs: [number, number][] = [
       [0, 1],
       [1, 2 % supports.length],
@@ -1096,44 +1058,37 @@ function ConnectorBars({
         geo.rotateZ(Math.PI / 2); // lie along +X
         geo.rotateY(-Math.atan2(bz - az, bx - ax));
         geo.translate((ax + bx) / 2, y, (az + bz) / 2);
-        list.push({ geo, edges: new THREE.EdgesGeometry(geo, 25) });
+        list.push(geo);
       }
     }
-    return list;
+    if (!list.length) return null;
+    const geo = mergeGeometries(list);
+    list.forEach((g) => g.dispose());
+    return { geo, edges: new THREE.EdgesGeometry(geo, 25) };
   }, [supports]);
 
   useEffect(
     () => () => {
-      bars.forEach((b) => {
-        b.geo.dispose();
-        b.edges.dispose();
-      });
+      bars?.geo.dispose();
+      bars?.edges.dispose();
     },
     [bars],
   );
 
+  if (!bars) return null;
+
   return (
-    <>
-      {bars.map((b, i) => (
-        <mesh key={i} geometry={b.geo} material={mats.brace}>
-          <lineSegments geometry={b.edges} material={mats.edge} />
-        </mesh>
-      ))}
-    </>
+    <mesh geometry={bars.geo} material={mats.brace}>
+      <lineSegments geometry={bars.edges} material={mats.edge} />
+    </mesh>
   );
 }
 
 // ── Tower model ─────────────────────────────────────────────
-function TowerModel({
-  scrollProgressRef,
-  dragOffsetRef,
-  sponsors,
-}: TowerSceneProps) {
+function TowerModel({ sponsors }: TowerSceneProps) {
   const globeRef = useRef<THREE.Group>(null);
-  const globeMaterialsRef = useRef<THREE.Material[]>([]);
   const sponsorGroupRef = useRef<THREE.Group>(null);
-  const smoothRotation = useRef(0);
-  const autoAngle = useRef(0);
+  const rotation = useRef(0);
 
   const validSponsors = useMemo(
     () => sponsors.filter((s) => s.logo),
@@ -1144,20 +1099,13 @@ function TowerModel({
     [validSponsors],
   );
 
-  // Patch any SVGs missing explicit width/height before handing URLs to TextureLoader.
-  // Without this, viewBox-only SVGs rasterize to a 0x0 bitmap -> WebGL errors.
-  const safeLogoUrls = usePatchedSvgUrls(logoUrls);
-
   // Batch-load all textures to get real aspect ratios BEFORE placement.
-  // While patching/validation is in progress, load placeholders instead of the
-  // raw URLs — an unvalidated URL that 404s would reject the whole batch and
-  // take down the page.
-  const textures = useCappedTextures(safeLogoUrls);
+  const textures = useCappedTextures(logoUrls);
 
   // Static layout of slots
   const placements = useMemo(() => generateSlots(), []);
 
-  const { body, sphere, supports, sphereCenter } = useTowerParts();
+  const { body, sphere, supports, sphereCenter } = getTowerParts();
   const ramp = useToonRamp();
   const latticeNodes = useMemo(
     () => decodeLatticeNodes(sphereCenter),
@@ -1174,35 +1122,17 @@ function TowerModel({
     [body, sphere],
   );
 
+  // A steady turn: the logo ring one way, the ball half as fast the other.
   useFrame((_, delta) => {
-    const scroll = scrollProgressRef.current ?? 0;
-
-    // Globe materials stay at full opacity the whole scroll — no fade-in.
-    globeMaterialsRef.current.forEach((mat) => {
-      mat.opacity = SPHERE_OPACITY;
-    });
-
-    if (!globeRef.current) return;
-
     // The canvas stops rendering while off-screen. Clamp the first frame after
     // it resumes so elapsed off-screen time cannot become a rotation burst.
-    autoAngle.current += Math.min(delta, MAX_FRAME_DELTA) * AUTO_ROTATION_SPEED;
-    const scrollAngle = scroll * Math.PI * 2;
-    const dragAngle = (dragOffsetRef.current ?? 0) * 0.01;
-    const target = autoAngle.current + scrollAngle + dragAngle;
-
-    // ScrollTrigger can update while the canvas is paused. On re-entry, follow
-    // the equivalent nearest angle instead of chasing a full stale revolution.
-    const shortestRotationDelta = Math.atan2(
-      Math.sin(target - smoothRotation.current),
-      Math.cos(target - smoothRotation.current),
-    );
-    smoothRotation.current += shortestRotationDelta * ROTATION_SMOOTHING;
-
+    rotation.current += Math.min(delta, MAX_FRAME_DELTA) * AUTO_ROTATION_SPEED;
     if (sponsorGroupRef.current) {
-      sponsorGroupRef.current.rotation.y = smoothRotation.current;
+      sponsorGroupRef.current.rotation.y = rotation.current;
     }
-    globeRef.current.rotation.y = -smoothRotation.current * 0.5;
+    if (globeRef.current) {
+      globeRef.current.rotation.y = -rotation.current * 0.5;
+    }
   });
 
   return (
@@ -1221,7 +1151,6 @@ function TowerModel({
             sphere={sphere}
             nodes={latticeNodes}
             ramp={ramp}
-            materialsRef={globeMaterialsRef}
           />
         </group>
       </group>
@@ -1234,7 +1163,7 @@ function TowerModel({
               key={`slot-${i}`}
               placement={placement}
               textures={textures}
-              groupRotationRef={smoothRotation}
+              groupRotationRef={rotation}
               totalSponsors={validSponsors.length}
             />
           ))}
@@ -1243,86 +1172,125 @@ function TowerModel({
   );
 }
 
-// ── Globe bounding sphere for camera fit (world-space) ──
-const GLOBE_CENTER_Y = 125;
-const GLOBE_BOUNDING_R = 38;
-const CAMERA_FIT_OFFSET = 1.6;
-const CAMERA_VERTICAL_OFFSET = 6;
+// ── Camera fit (world units) ──
+// The ball is the top of the model, so its crown is the model's top edge.
+const BALL_TOP_Y = MODEL_HEIGHT / 2;
+
+// The tower's fade: the legs run solid to just above the "Sponsors" word and
+// are gone at the top of its letters. The word is pinned to the viewport, so
+// the line is measured from the screen's top: 100vh, less the word's offset,
+// less the letters (their tops sit a quarter of the type size into the
+// one-line box), less --tower-top (how far down the screen the canvas starts,
+// which Sponsors scrubs to 0 as the column pins).
+const FADE_END = `calc(100vh - var(--tower-top, 0px) - ${SECTION_GRADIENT_LABEL.bottom} - ${SECTION_GRADIENT_LABEL.size} * 0.75)`;
+const TOWER_MASK = `linear-gradient(to bottom, black calc(${FADE_END} - 5vh), transparent ${FADE_END})`;
 
 // ── Camera rig ──────────────────────────────────────────────
-function CameraRig({
-  scrollProgressRef,
-}: {
-  scrollProgressRef: React.RefObject<number>;
-}) {
-  const { camera, size } = useThree();
-  const smoothZ = useRef(0);
-  const smoothY = useRef(0);
-  const smoothLookY = useRef(0);
-  const initialized = useRef(false);
+// A fixed shot with the globe fitted to the canvas, refitted only on resize.
+// The camera is read through get() rather than taken from useThree directly:
+// it is three.js state this sets, not React state.
+function CameraRig() {
+  const get = useThree((state) => state.get);
+  const width = useThree((state) => state.size.width);
+  const height = useThree((state) => state.size.height);
 
-  // The fit distance and clip planes depend only on the viewport aspect, so
-  // the projection matrix is rebuilt on resize rather than every frame.
-  const baseZ = useMemo(() => {
+  useEffect(() => {
+    const { camera, invalidate } = get();
     const cam = camera as THREE.PerspectiveCamera;
-    const aspect = size.width / size.height;
     const vFov = THREE.MathUtils.degToRad(cam.fov);
-    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-    const effectiveFov = Math.min(vFov, hFov);
-    return (GLOBE_BOUNDING_R / Math.sin(effectiveFov / 2)) * CAMERA_FIT_OFFSET;
-  }, [camera, size.width, size.height]);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * (width / height));
+    const distance =
+      (TOWER_CAMERA.globeBoundingRadius / Math.sin(Math.min(vFov, hFov) / 2)) *
+      TOWER_CAMERA.fitOffset;
+    // Aim so the crown lands at the configured fraction down the frame.
+    const halfHeight = distance * Math.tan(vFov / 2);
+    const y = BALL_TOP_Y - halfHeight * (1 - 2 * TOWER_CAMERA.ballTopMargin);
 
-  const appliedBaseZ = useRef<number | null>(null);
+    cam.near = distance / 100;
+    cam.far = distance * 3;
+    cam.position.set(0, y, distance);
+    cam.lookAt(0, y, 0);
+    cam.updateProjectionMatrix();
+    invalidate();
+  }, [get, width, height]);
 
-  useFrame(() => {
-    const p = scrollProgressRef.current ?? 0;
-    if (appliedBaseZ.current !== baseZ) {
-      const cam = camera as THREE.PerspectiveCamera;
-      cam.near = baseZ / 100;
-      cam.far = (baseZ + 240) * 3;
-      cam.updateProjectionMatrix();
-      appliedBaseZ.current = baseZ;
+  return null;
+}
+
+// ── Capped render ───────────────────────────────────────────
+// The tower turns slowly, so 30fps is plenty, and it is half a 60Hz display's
+// GPU work and a quarter of a 120Hz one's.
+const RENDER_FPS = 30;
+
+/**
+ * A positive useFrame priority takes rendering over from r3f, so this draws at
+ * most RENDER_FPS frames a second. Every other useFrame still runs each display
+ * frame, so the motion itself keeps its speed.
+ *
+ * It also holds the first draw until the scene's shaders have compiled in the
+ * background (KHR_parallel_shader_compile), so mounting the canvas ahead of the
+ * section does not freeze the page mid-scroll while they build.
+ */
+function CappedRender() {
+  const lastRender = useRef(-Infinity);
+  const isCompiled = useRef(false);
+  const get = useThree((state) => state.get);
+
+  useEffect(() => {
+    let cancelled = false;
+    const { gl, scene, camera } = get();
+    gl.compileAsync(scene, camera)
+      .catch(() => undefined) // a failed precompile only costs the old stall
+      .then(() => {
+        if (cancelled) return;
+        isCompiled.current = true;
+        get().invalidate(); // "demand" mode needs asking for the first frame
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [get]);
+
+  useFrame(({ gl, scene, camera, frameloop }) => {
+    if (!isCompiled.current) return;
+    const now = performance.now();
+    // Throttle only the running loop. An off-screen "demand" frame is a one-off
+    // (the logos arriving, say) and skipping it would leave them to be drawn
+    // for the first time on screen. A few ms of slack so a frame landing a
+    // hair early is not pushed a whole refresh later.
+    if (
+      frameloop === "always" &&
+      now - lastRender.current < 1000 / RENDER_FPS - 4
+    ) {
+      return;
     }
-    const targetZ = baseZ + p * 240;
-    const targetY = GLOBE_CENTER_Y + CAMERA_VERTICAL_OFFSET;
-    const targetLookY = GLOBE_CENTER_Y + CAMERA_VERTICAL_OFFSET;
-
-    if (!initialized.current) {
-      smoothZ.current = targetZ;
-      smoothY.current = targetY;
-      smoothLookY.current = targetLookY;
-      initialized.current = true;
-    } else {
-      smoothZ.current += (targetZ - smoothZ.current) * 0.06;
-      smoothY.current += (targetY - smoothY.current) * 0.06;
-      smoothLookY.current += (targetLookY - smoothLookY.current) * 0.06;
-    }
-
-    camera.position.set(0, smoothY.current, smoothZ.current);
-    camera.lookAt(0, smoothLookY.current, 0);
-  });
+    lastRender.current = now;
+    gl.render(scene, camera);
+  }, 1);
 
   return null;
 }
 
 // ── Exported component ──────────────────────────────────────
 interface ReunionTowerProps {
-  scrollProgressRef: React.RefObject<number>;
-  dragOffsetRef: React.RefObject<number>;
   sponsors: SponsorData[];
 }
 
-export default function ReunionTower({
-  scrollProgressRef,
-  dragOffsetRef,
-  sponsors,
-}: ReunionTowerProps) {
+export default function ReunionTower({ sponsors }: ReunionTowerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
   const isMobile = useIsMobile();
 
-  // Defer creating the GPU context until the canvas is within half a viewport.
-  const shouldMountCanvas = useNearViewport(wrapperRef, "50%");
+  // Starting the scene takes a while: GPU context, shader compiles, the glass's
+  // environment map, the first upload — the better part of a second in a
+  // production build, several in dev. That is a time, but the look-ahead is a
+  // distance, and a screen and a half went by faster than that on any brisk
+  // scroll through History, so the tower arrived blank. Five screens starts it
+  // as History begins. Once mounted it stays: off screen it draws nothing, and
+  // tearing it down meant paying the start-up again on every way back in.
+  const isNearViewport = useNearViewport(wrapperRef, "500%");
+  const [shouldMountCanvas, setShouldMountCanvas] = useState(false);
+  if (isNearViewport && !shouldMountCanvas) setShouldMountCanvas(true);
 
   // Render frames only while the tower is on screen
   useEffect(() => {
@@ -1348,19 +1316,21 @@ export default function ReunionTower({
           gl={{
             antialias: !isMobile,
             alpha: true,
-            powerPreference: "high-performance",
+            // Decorative and capped at 30fps: no reason to wake a laptop's
+            // discrete GPU, which stalls context creation and drains battery.
+            powerPreference: "default",
             stencil: false,
             depth: true,
           }}
-          camera={{ position: [0, 125, 175], fov: 55, near: 0.1, far: 2000 }}
-          style={{
-            touchAction: "pan-y",
-            maskImage:
-              "linear-gradient(to bottom, black 90%, transparent 100%)",
-            WebkitMaskImage:
-              "linear-gradient(to bottom, black 90%, transparent 100%)",
-          }}
-          frameloop={inView ? "always" : "never"}
+          camera={{ fov: 55 }} // placed and fitted by CameraRig
+          style={{ maskImage: TOWER_MASK, WebkitMaskImage: TOWER_MASK }}
+          // "demand" still draws the frame it mounts with, so shaders compile
+          // and buffers upload off-screen instead of as the tower arrives.
+          frameloop={inView ? "always" : "demand"}
+          // r3f re-measures the canvas on every scroll pause by default, and a
+          // new position re-renders the scene even off screen. Nothing here
+          // needs it: the scene takes no pointer input.
+          resize={{ scroll: false }}
         >
           {/* Hemisphere wash + warm key light for the toon shading */}
           <hemisphereLight args={["#ffffff", "#776f60", 1.1]} />
@@ -1371,13 +1341,10 @@ export default function ReunionTower({
             color="#bfd4e0"
           />
 
-          <TowerModel
-            scrollProgressRef={scrollProgressRef}
-            dragOffsetRef={dragOffsetRef}
-            sponsors={sponsors}
-          />
+          <TowerModel sponsors={sponsors} />
 
-          <CameraRig scrollProgressRef={scrollProgressRef} />
+          <CameraRig />
+          <CappedRender />
         </Canvas>
       )}
     </div>

@@ -39,10 +39,7 @@ export const HERO_LAYOUT = {
 } as const;
 
 export const HERO_COPY = {
-  /**
-   * Kicker above the headline. Its italic treatment separates it from the
-   * headline while keeping the site's Satoshi typography consistent.
-   */
+  /** Kicker above the headline. */
   eyebrow: "North America’s Largest 24 hour Collegiate Hackathon",
   headline: "Build something worth showing up for",
 } as const;
