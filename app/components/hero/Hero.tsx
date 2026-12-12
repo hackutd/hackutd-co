@@ -29,8 +29,21 @@ configureScrollTrigger();
 const HERO_TEXT_CHARACTER_DATA_ATTR = "data-hero-text-character";
 const HERO_TEXT_WORD_DATA_ATTR = "data-hero-text-word";
 
+/**
+ * The headline's faint silver sheen: mostly ink, with a band blended a little
+ * toward grey. It is painted on each glyph rather than on the <h1>, because the
+ * exit gives every glyph its own transform and filter, and a parent's
+ * background-clip:text skips descendants painted in their own layer — the
+ * letters would vanish. Vertical, so it lines up across glyphs that share a
+ * line. Built from currentColor so it holds in both themes, hence
+ * text-fill-color rather than `text-transparent`. The padding (cancelled by the
+ * margin, so the line box is untouched) keeps descenders inside the fill.
+ */
+const HERO_HEADLINE_CHARACTER_CLASS_NAME =
+  "bg-[linear-gradient(180deg,currentColor_0%,currentColor_30%,color-mix(in_oklab,currentColor_72%,#808080)_62%,currentColor_100%)] bg-clip-text pb-[0.15em] -mb-[0.15em] [-webkit-text-fill-color:transparent]";
+
 /** Keeps natural word wrapping while exposing each glyph as a GSAP target. */
-function renderHeroText(text: string) {
+function renderHeroText(text: string, characterClassName = "") {
   return text.split(/(\s+)/).map((segment, segmentIndex) => {
     if (/^\s+$/.test(segment)) {
       return (
@@ -55,7 +68,7 @@ function renderHeroText(text: string) {
           <span
             key={`${segmentIndex}-${characterIndex}`}
             {...{ [HERO_TEXT_CHARACTER_DATA_ATTR]: "" }}
-            className="inline-block"
+            className={`inline-block ${characterClassName}`}
           >
             {character}
           </span>
@@ -325,7 +338,7 @@ export default function Hero() {
         >
           <p
             aria-label={HERO_COPY.eyebrow}
-            className="mb-2 font-sans text-base font-normal italic sm:text-lg md:mb-3 md:text-xl"
+            className="mb-2 font-sans text-base font-normal sm:text-lg md:mb-3 md:text-xl"
           >
             {renderHeroText(HERO_COPY.eyebrow)}
           </p>
@@ -333,7 +346,7 @@ export default function Hero() {
             aria-label={HERO_COPY.headline}
             className="w-full min-w-0 max-w-[20ch] font-sans text-[2rem] font-medium leading-[1.1] sm:max-w-[26ch] sm:text-[2.5rem] md:max-w-[40ch] md:text-5xl lg:text-[3.5rem]"
           >
-            {renderHeroText(HERO_COPY.headline)}
+            {renderHeroText(HERO_COPY.headline, HERO_HEADLINE_CHARACTER_CLASS_NAME)}
           </h1>
         </div>
       </div>

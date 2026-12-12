@@ -8,7 +8,6 @@ import ScrollWordReveal from "@/components/ui/motion-scroll-word-reveal";
 import {
   MISSION_KEY_WORD_CLASS,
   MISSION_KEY_WORD_DELIMITER,
-  MISSION_STATEMENT_CURSOR,
   MISSION_WORD_REVEAL,
 } from "./sceneConfig";
 
@@ -17,8 +16,7 @@ import {
  * document scroll progressively restores each word to full ink — and it is
  * pulled up so that viewport pins the instant the hero's does, so the statement
  * is already centred when the reader meets it. Marked key words retain the
- * existing sans-serif weight emphasis, and the whole heading remains the hover
- * target for the difference-blended cursor highlight.
+ * existing sans-serif weight emphasis.
  */
 const MISSION_STATEMENT_CLASS_NAME =
   "relative w-full font-sans text-[1.75rem] font-normal leading-[1.18] sm:text-[2.25rem] md:text-[3rem] lg:text-[3.5rem]";
@@ -124,8 +122,6 @@ export default function Mission({ afterStatement }: MissionProps) {
           arrivalEnd={
             prefersReducedMotion ? undefined : MISSION_WORD_REVEAL.arrivalEnd
           }
-          cursorSize={MISSION_STATEMENT_CURSOR.size}
-          invertedCursor
         >
           {MISSION_ANCHOR}
         </ScrollWordReveal>

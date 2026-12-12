@@ -9,6 +9,7 @@ import { SPONSORS } from "../../data/sponsors";
 import { SPONSORS_SECTION_DATA_ATTR } from "../background/sceneConfig";
 import { configureScrollTrigger } from "@/app/lib/scrollTrigger";
 import { usePrefersReducedMotion } from "@/app/hooks/usePrefersReducedMotion";
+import { SPONSORS_LAYOUT } from "./sceneConfig";
 
 const ReunionTower = lazy(() => import("./ReunionTower"));
 
@@ -36,84 +37,46 @@ export default function Sponsors() {
   const logosTrackRef = useRef<HTMLDivElement>(null);
   const logosRef = useRef<HTMLDivElement>(null);
 
-  // Shared refs for R3F scene
-  const scrollProgressRef = useRef(0);
-  const dragOffsetRef = useRef(0);
-
-  // Drag state
-  const isDragging = useRef(false);
-  const lastXRef = useRef(0);
-  const dragVelocity = useRef(0);
-
   const reducedMotion = usePrefersReducedMotion();
 
-  // The globe only exists in the lg side-by-side layout. Below lg the section
-  // is the stacked mobile flow (logo wall straight into the footer), so the
-  // stage is hidden via CSS at the same breakpoint and unmounted here so
-  // phones never fetch the model. Initial true keeps SSR/desktop first paint
-  // intact; the CSS class covers the pre-effect frame on mobile.
-  const [mountGlobe, setMountGlobe] = useState(true);
+  // The tower is desktop-only (its stage is hidden below lg) and the heaviest
+  // thing on the page, so it is fetched only on a desktop-width window, and
+  // only once the page has loaded and gone idle: phones never download it, and
+  // it never competes with the hero for the network or the main thread. A
+  // window widened to lg later picks it up then.
+  const [loadTower, setLoadTower] = useState(false);
   useEffect(() => {
     const mql = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setMountGlobe(mql.matches);
-    sync();
-    mql.addEventListener("change", sync);
-    return () => mql.removeEventListener("change", sync);
-  }, []);
-
-  // ── Drag-to-rotate on tower container ─────────────────────
-  useEffect(() => {
-    const el = towerWrapRef.current;
-    if (!el || reducedMotion) return;
-
-    let rafId: number;
-
-    // Momentum decay loop
-    const decayLoop = () => {
-      if (!isDragging.current) {
-        dragVelocity.current *= 0.95;
-        dragOffsetRef.current += dragVelocity.current;
-        if (Math.abs(dragVelocity.current) < 0.01) {
-          dragVelocity.current = 0;
-          return;
-        }
+    let cancelled = false;
+    const load = () => {
+      if (!cancelled) setLoadTower(true);
+    };
+    const schedule = () => {
+      if (!mql.matches) return;
+      mql.removeEventListener("change", schedule);
+      if ("requestIdleCallback" in window) {
+        window.requestIdleCallback(load, { timeout: 3000 });
+      } else {
+        setTimeout(load, 1000);
       }
-      rafId = requestAnimationFrame(decayLoop);
+    };
+    const afterLoad = () => {
+      mql.addEventListener("change", schedule);
+      schedule();
     };
 
-    const down = (e: PointerEvent) => {
-      isDragging.current = true;
-      lastXRef.current = e.clientX;
-      el.setPointerCapture(e.pointerId);
-      el.style.cursor = "grabbing";
-    };
+    if (document.readyState === "complete") {
+      afterLoad();
+    } else {
+      window.addEventListener("load", afterLoad, { once: true });
+    }
 
-    const move = (e: PointerEvent) => {
-      if (!isDragging.current) return;
-      const dx = e.clientX - lastXRef.current;
-      dragVelocity.current = dx * 0.5;
-      dragOffsetRef.current += dx * 0.5;
-      lastXRef.current = e.clientX;
-    };
-
-    const up = () => {
-      isDragging.current = false;
-      el.style.cursor = "grab";
-      rafId = requestAnimationFrame(decayLoop);
-    };
-
-    el.addEventListener("pointerdown", down);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
     return () => {
-      cancelAnimationFrame(rafId);
-      el.removeEventListener("pointerdown", down);
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", up);
+      cancelled = true;
+      window.removeEventListener("load", afterLoad);
+      mql.removeEventListener("change", schedule);
     };
-  }, [reducedMotion, mountGlobe]);
+  }, []);
 
   // ── Cursor-tracked tilt on the sponsor tiles ──────────────
   // The CSS handles the lift, the shadow swap and the stacking order on its
@@ -222,8 +185,9 @@ export default function Sponsors() {
     const header = headerRef.current;
     const scene = sceneRef.current;
     const towerWrap = towerWrapRef.current;
+    const towerStage = towerStageRef.current;
     const logosTrack = logosTrackRef.current;
-    if (reducedMotion || !section || !scene || !towerWrap) return;
+    if (reducedMotion || !section || !scene || !towerWrap || !towerStage) return;
 
     // The wall's first frame is its heading, and it arrives while the timeline's
     // plume is still dissolving above it. Lifting it in over that same stretch
@@ -247,33 +211,34 @@ export default function Sponsors() {
       );
     }
 
-    // Tower rises from below
+    // The tower fades out above the big "Sponsors" word pinned to the foot of
+    // the screen, and the word is fixed to the viewport while the tower
+    // scrolls in. --tower-top is how far down the screen the tower's top is,
+    // so its fade (see ReunionTower) can hold to the word's line while it
+    // arrives: from a screen down as its column enters to 0 as it pins. The
+    // column's top moves one-for-one with scroll, so a linear scrub is exact.
     gsap.fromTo(
       towerWrap,
-      { y: 300, opacity: 0 },
+      { "--tower-top": () => `${window.innerHeight}px` },
       {
-        y: 0,
-        opacity: 1,
+        "--tower-top": "0px",
         ease: "none",
         scrollTrigger: {
-          trigger: section,
+          trigger: towerStage,
           start: "top bottom",
-          end: "top 20%",
-          scrub: 1.5,
+          end: "top top",
+          scrub: true,
+          invalidateOnRefresh: true,
         },
       },
     );
 
-    // On desktop, one document-scroll range advances both the logo rail and
-    // the R3F globe. The logo column is clipped rather than independently
-    // scrollable, so wheel/touch input can never get trapped in the rail.
+    // On desktop, document scroll advances the logo rail. The logo column is
+    // clipped rather than independently scrollable, so wheel/touch input can
+    // never get trapped in the rail.
     const media = gsap.matchMedia();
     media.add("(min-width: 1024px)", () => {
       if (!logosTrack) return;
-
-      const syncGlobeProgress = (self: ScrollTrigger) => {
-        scrollProgressRef.current = self.progress;
-      };
 
       gsap.fromTo(
         logosTrack,
@@ -291,14 +256,10 @@ export default function Sponsors() {
             end: "bottom bottom",
             scrub: true,
             invalidateOnRefresh: true,
-            onUpdate: syncGlobeProgress,
-            onRefresh: syncGlobeProgress,
           },
         },
       );
     });
-    // Below lg there is no globe stage at all — the mobile flow is the logo
-    // wall straight into the footer, so no camera driver is needed there.
 
     return () => media.revert();
   }, {
@@ -372,7 +333,12 @@ export default function Sponsors() {
         id="sponsors"
         aria-labelledby="sponsors-heading"
         data-section-gradient="sponsors"
-        className="relative z-20 px-8 pt-20 pb-32 text-surface-foreground"
+        // lg:pb-0: the tower and logo columns both run to the footer's top
+        // edge, so they stay held on screen until the footer arrives, then
+        // ride up on it together with the big "Sponsors" word (SectionGradient
+        // pulls the word up from that same moment). The logo rail keeps its
+        // own pb-32, so the last row still clears the footer.
+        className="relative z-20 px-8 pt-20 pb-32 text-surface-foreground lg:pb-0"
         data-navbar-theme="light"
         data-sponsor-panel
         {...{ [SPONSORS_SECTION_DATA_ATTR]: "" }}
@@ -612,36 +578,27 @@ export default function Sponsors() {
           </div>
 
           {/* 3D Reunion Tower — Left side, lg+ only (mobile goes logo wall → footer) */}
-          {mountGlobe && (
           <div
             ref={towerStageRef}
-            className="relative hidden lg:order-1 lg:block lg:h-[300vh] lg:w-[45%]"
+            className={`relative hidden lg:order-1 lg:block ${SPONSORS_LAYOUT.desktopStageHeight} lg:w-[45%]`}
           >
             <div
               ref={towerWrapRef}
-              className="sticky top-0 h-svh lg:h-[max(100vh,1000px)]"
-              style={{
-                width: "100%",
-                cursor: "grab",
-                userSelect: "none",
-              }}
+              className="sticky top-0 h-screen w-full"
             >
-              <Suspense
-                fallback={
-                  <div className="flex h-full items-center justify-center">
-                    <div className="h-8 w-8 animate-spin rounded-full border-2 border-surface-foreground/20 border-t-surface-foreground" />
-                  </div>
-                }
-              >
-                <ReunionTower
-                  scrollProgressRef={scrollProgressRef}
-                  dragOffsetRef={dragOffsetRef}
-                  sponsors={SPONSORS}
-                />
-              </Suspense>
+              {loadTower && (
+                <Suspense
+                  fallback={
+                    <div className="flex h-full items-center justify-center">
+                      <div className="h-8 w-8 animate-spin rounded-full border-2 border-surface-foreground/20 border-t-surface-foreground" />
+                    </div>
+                  }
+                >
+                  <ReunionTower sponsors={SPONSORS} />
+                </Suspense>
+              )}
             </div>
           </div>
-          )}
         </div>
       </section>
     </div>

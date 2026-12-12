@@ -39,10 +39,7 @@ export const HERO_LAYOUT = {
 } as const;
 
 export const HERO_COPY = {
-  /**
-   * Kicker above the headline. Its italic treatment separates it from the
-   * headline while keeping the site's Satoshi typography consistent.
-   */
+  /** Kicker above the headline. */
   eyebrow: "North America’s Largest 24 hour Collegiate Hackathon",
   headline: "Build something worth showing up for",
 } as const;
@@ -349,41 +346,6 @@ export const COMET_TUNING = {
       { offset: "55%", color: "var(--color-pink)" },
       { offset: "100%", color: "var(--color-purple)" },
     ],
-    drift: {
-      duration: 24,
-      x1: {
-        amplitude: 58,
-        frequency: 1,
-        phase: 0.35,
-        rippleAmplitude: 9,
-        rippleFrequency: 5,
-        ripplePhase: 1.1,
-      },
-      y1: {
-        amplitude: 46,
-        frequency: 2,
-        phase: 1.25,
-        rippleAmplitude: 7,
-        rippleFrequency: 6,
-        ripplePhase: 0.45,
-      },
-      x2: {
-        amplitude: 96,
-        frequency: 3,
-        phase: 2.2,
-        rippleAmplitude: 14,
-        rippleFrequency: 7,
-        ripplePhase: 1.7,
-      },
-      y2: {
-        amplitude: 74,
-        frequency: 4,
-        phase: 0.8,
-        rippleAmplitude: 11,
-        rippleFrequency: 8,
-        ripplePhase: 2.4,
-      },
-    },
   },
   glow: {
     blurStdDev: 24,

@@ -13,7 +13,6 @@ import Image from "next/image";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
-import BrandGradientVideo from "@/app/components/background/BrandGradientVideo";
 import BrandSvgGradient from "@/app/components/background/BrandSvgGradient";
 import { useIsMobile } from "@/app/hooks/useIsMobile";
 import { useNearViewport } from "@/app/hooks/useNearViewport";
@@ -30,7 +29,6 @@ import {
   ROCKET_SWEEP,
   TIMELINE_SCROLL,
   TRAIL_FLARE,
-  TRAIL_GRADIENT,
   TRAIL_VIEWBOX,
   TRAIL_WAVE,
   YEAR_MARKERS,
@@ -63,9 +61,7 @@ function trailHW(x: number, cfg: TrailShape, halfWidthFull: number): number {
 export default function RocketTrailAnimation() {
   const reactId = useId();
   const safeReactId = reactId.replace(/:/g, "");
-  const trailMaskId = `timelineTrailMask-${safeReactId}`;
   const trailGradientId = `timelineTrailGradient-${safeReactId}`;
-  const markerImageFilterId = `timelineMarkerImageFilter-${safeReactId}`;
   const clipRef = useRef<HTMLDivElement>(null);
   const assemblyRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<SVGGElement>(null);
@@ -85,7 +81,6 @@ export default function RocketTrailAnimation() {
   // Last pointer position, in client coordinates. Seeded by the pointerenter
   // that opens the card so its very first frame is already under the cursor.
   const pointerRef = useRef({ x: 0, y: 0 });
-  const [sweepDone, setSweepDone] = useState(false);
 
   const cardHeight =
     CARD_POPOVER.width / CARD_POPOVER.imageAspect + CARD_POPOVER.captionHeight;
@@ -206,12 +201,10 @@ export default function RocketTrailAnimation() {
     };
   }, [hoveredIndex, cardTarget, prefersReducedMotion]);
 
-  // The trail canvas is parked a full viewport to the right inside an
-  // overflow-hidden box, so the canvas's own lazy observer can't see it until
-  // the rocket has already slid into frame. Watching the unclipped section box
-  // mounts it before arrival, while its 50% margin releases the context before
-  // the sponsor globe can mount in its wider viewport margin.
-  const shaderActive = useNearViewport(clipRef, "50%");
+  // The gradient only drifts while the section is close to the viewport. The
+  // plume is parked a full viewport to the right inside an overflow-hidden box,
+  // so the unclipped section box is what gets watched.
+  const nearViewport = useNearViewport(clipRef, "50%");
 
   const cfg = isMobile ? MOBILE_TRAIL_WAVE : TRAIL_WAVE;
 
@@ -374,8 +367,8 @@ export default function RocketTrailAnimation() {
       renderWave();
 
       // Phones keep the drawn wave but never advance it: every step rewrites
-      // the whole polygon inside the plume's mask, and on a phone that mask is
-      // re-rasterised on the CPU each frame. The sweep below still carries the
+      // the whole polygon, and on a phone the plume is re-rasterised on the CPU
+      // each frame. The sweep below still carries the
       // wavy plume across the screen, which is a compositor-only transform.
       if (!isMobile) {
         const waveTween = gsap.to(waveState, {
@@ -430,9 +423,6 @@ export default function RocketTrailAnimation() {
             start: TIMELINE_SCROLL.start,
             end: TIMELINE_SCROLL.end,
             scrub,
-            onEnter: () => setSweepDone(false),
-            onLeave: () => setSweepDone(true),
-            onEnterBack: () => setSweepDone(false),
             // Re-measure enterX/exitX on resize so the sweep always clears both edges
             invalidateOnRefresh: true,
           },
@@ -458,9 +448,8 @@ export default function RocketTrailAnimation() {
 
   const hoveredMarker = hoveredIndex === null ? null : YEAR_MARKERS[hoveredIndex];
 
-  // Mask and gradient bounds have to contain the whole plume — which now runs
-  // more than two viewports past the SVG's right edge and past its top and
-  // bottom as well. Everything outside these bounds is unmasked, i.e. invisible.
+  // The gradient spans the whole plume — which runs more than two viewports
+  // past the SVG's right edge and past its top and bottom as well.
   const plumeHalf = halfWidthFull + cfg.maxAmplitude + TRAIL_FLARE.margin;
   const bounds = {
     x: 0,
@@ -468,7 +457,6 @@ export default function RocketTrailAnimation() {
     width: cfg.endX + TRAIL_FLARE.margin,
     height: plumeHalf * 2,
   };
-  const gradientRender = TRAIL_GRADIENT.render;
 
   return (
     <div
@@ -488,93 +476,26 @@ export default function RocketTrailAnimation() {
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>
-            <mask
-              id={trailMaskId}
-              maskUnits="userSpaceOnUse"
+            <BrandSvgGradient
+              id={trailGradientId}
               x={bounds.x}
               y={bounds.y}
               width={bounds.width}
               height={bounds.height}
-            >
-              <rect x={bounds.x} y={bounds.y} width={bounds.width} height={bounds.height} fill="black" />
-              <polygon ref={trailPolyRef} fill="white" />
-            </mask>
-
-            {isMobile && (
-              <BrandSvgGradient
-                id={trailGradientId}
-                x={bounds.x}
-                y={bounds.y}
-                width={bounds.width}
-                height={bounds.height}
-                // Static on phones, like the plume's wave: a drifting fill
-                // under the mask repaints the whole plume every frame.
-                animate={false}
-                duration={14}
-              />
-            )}
-
-            <filter
-              id={markerImageFilterId}
-              x="-60%"
-              y="-60%"
-              width="220%"
-              height="220%"
-            >
-              <feDropShadow
-                dx="0"
-                dy="6"
-                stdDeviation="4"
-                floodColor="#000000"
-                floodOpacity="0.35"
-              />
-              <feDropShadow
-                dx="0"
-                dy="0"
-                stdDeviation="3"
-                floodColor="#ffffff"
-                floodOpacity="0.2"
-              />
-            </filter>
+              // Static on phones, like the plume's wave: a drifting fill
+              // repaints the whole plume every frame.
+              animate={!isMobile && !prefersReducedMotion && nearViewport}
+              duration={14}
+            />
           </defs>
 
           {/* Trail + rocket. Translated only by the assembly above, so the
               year markers below never drift out of sync with the fuel. */}
           <g>
-            {isMobile ? (
-              <rect
-                data-mobile-brand-gradient=""
-                x={bounds.x}
-                y={bounds.y}
-                width={bounds.width}
-                height={bounds.height}
-                fill={`url(#${trailGradientId})`}
-                mask={`url(#${trailMaskId})`}
-              />
-            ) : (
-              <foreignObject
-                x={bounds.x}
-                y={bounds.y}
-                width={bounds.width}
-                height={bounds.height}
-                mask={`url(#${trailMaskId})`}
-              >
-                {/* The gradient renders at a fixed size and is stretched across
-                    the plume, so the WebGL surface stays the same cost however
-                    large the plume grows. Scaling a soft gradient reads as smear,
-                    not as blur. */}
-                <div
-                  style={{
-                    width: gradientRender.width,
-                    height: gradientRender.height,
-                    transform: `scale(${bounds.width / gradientRender.width}, ${bounds.height / gradientRender.height})`,
-                    transformOrigin: "0 0",
-                  }}
-                >
-                  {shaderActive && !sweepDone && <BrandGradientVideo />}
-                </div>
-              </foreignObject>
-            )}
+            {/* The plume is painted directly with the gradient. Masking a
+                gradient layer with this shape instead costs an extra offscreen
+                surface the size of the plume on every wave frame. */}
+            <polygon ref={trailPolyRef} fill={`url(#${trailGradientId})`} />
 
             {/* Poyo is line art — a white-furred body with black outlines, not a
                 flat glyph — so --logo-invert does not apply to it: inverting
@@ -626,7 +547,6 @@ export default function RocketTrailAnimation() {
                     width={imageWidth}
                     height={imageHeight}
                     preserveAspectRatio="xMidYMid meet"
-                    filter={`url(#${markerImageFilterId})`}
                   />
                   <text
                     x={0}
@@ -702,7 +622,7 @@ export default function RocketTrailAnimation() {
               <p className="text-sm font-semibold text-foreground">
                 {hoveredMarker.name}
               </p>
-              <p className="text-[0.7rem] uppercase tracking-[0.18em] text-foreground/40">
+              <p className="text-[0.7rem] tracking-[0.18em] text-foreground/40">
                 {hoveredMarker.date}
               </p>
             </div>

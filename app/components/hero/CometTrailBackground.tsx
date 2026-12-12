@@ -8,7 +8,6 @@ import { useIsMobile } from "@/app/hooks/useIsMobile";
 import { useNearViewport } from "@/app/hooks/useNearViewport";
 import { usePrefersReducedMotion } from "@/app/hooks/usePrefersReducedMotion";
 import { configureScrollTrigger } from "@/app/lib/scrollTrigger";
-import BrandGradientVideo from "../background/BrandGradientVideo";
 import BrandSvgGradient from "../background/BrandSvgGradient";
 import {
   COMET_TUNING,
@@ -27,11 +26,10 @@ configureScrollTrigger();
 export default function CometTrailBackground() {
   const reactId = useId();
   const safeReactId = reactId.replace(/:/g, "");
-  const shaderMaskId = `heroCometShaderMask-${safeReactId}`;
-  const mobileGradientId = `heroCometMobileGradient-${safeReactId}`;
+  const gradientId = `heroCometGradient-${safeReactId}`;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const spineRef = useRef<SVGPathElement>(null);
-  const maskPathRef = useRef<SVGPathElement>(null);
+  const ribbonPathRef = useRef<SVGPathElement>(null);
   const isMobile = useIsMobile();
   const isNearViewport = useNearViewport(wrapperRef, "25%");
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -40,9 +38,9 @@ export default function CometTrailBackground() {
     () => {
       const wrapper = wrapperRef.current;
       const spine = spineRef.current;
-      const maskPath = maskPathRef.current;
+      const ribbonPath = ribbonPathRef.current;
 
-      if (!wrapper || !spine || !maskPath) {
+      if (!wrapper || !spine || !ribbonPath) {
         return;
       }
 
@@ -77,7 +75,7 @@ export default function CometTrailBackground() {
           },
         );
 
-        maskPath.setAttribute("d", revealPath);
+        ribbonPath.setAttribute("d", revealPath);
       };
 
       if (prefersReducedMotion) {
@@ -96,13 +94,13 @@ export default function CometTrailBackground() {
 
       renderTrail();
 
-      // The wave rebuilds a several-hundred-point ribbon path and writes it to
-      // an SVG mask on every frame. Left unattended it keeps doing that for the
+      // The wave rebuilds a several-hundred-point ribbon path and repaints it
+      // on every frame. Left unattended it keeps doing that for the
       // whole page, stealing frames from sections that are nowhere near the
       // hero — so it only runs while the hero is actually on screen.
       //
-      // Phones skip it entirely: every rewrite re-rasterises the full-viewport
-      // mask on the CPU, which is the hero's idle jank there. The ribbon keeps
+      // Phones skip it entirely: every rewrite re-rasterises the ribbon on the
+      // CPU, which is the hero's idle jank there. The ribbon keeps
       // its wave shape (frozen at phase 0) and is only redrawn by the scroll
       // reveal below.
       if (!isMobile) {
@@ -163,51 +161,23 @@ export default function CometTrailBackground() {
         aria-hidden="true"
       >
         <defs>
-          <mask id={shaderMaskId} maskUnits="userSpaceOnUse">
-            <rect x="0" y="0" width="1440" height="900" fill="black" />
-            <path ref={maskPathRef} d="" fill="white" />
-          </mask>
-          {isMobile && (
-            <BrandSvgGradient
-              id={mobileGradientId}
-              width={1440}
-              height={900}
-              // Static on phones: a drifting fill under the mask repaints the
-              // whole viewport every frame.
-              animate={false}
-              duration={18}
-            />
-          )}
+          <BrandSvgGradient
+            id={gradientId}
+            width={1440}
+            height={900}
+            // Static on phones: a drifting fill repaints the ribbon every
+            // frame.
+            animate={!isMobile && !prefersReducedMotion && isNearViewport}
+            duration={18}
+          />
         </defs>
 
         <path ref={spineRef} d={COMET_TUNING.spine} fill="none" opacity="0" />
 
-        {isMobile ? (
-          <rect
-            data-mobile-brand-gradient=""
-            x="0"
-            y="0"
-            width="1440"
-            height="900"
-            fill={`url(#${mobileGradientId})`}
-            mask={`url(#${shaderMaskId})`}
-          />
-        ) : (
-          <foreignObject
-            x="0"
-            y="0"
-            width="1440"
-            height="900"
-            mask={`url(#${shaderMaskId})`}
-          >
-            <div
-              className="h-full w-full"
-              style={{ height: "100%", width: "100%" }}
-            >
-              {isNearViewport && <BrandGradientVideo />}
-            </div>
-          </foreignObject>
-        )}
+        {/* Painted directly with the gradient rather than used as a mask over
+            a full-viewport gradient layer, which costs an extra offscreen
+            surface on every wave frame. */}
+        <path ref={ribbonPathRef} d="" fill={`url(#${gradientId})`} />
       </svg>
     </div>
   );
