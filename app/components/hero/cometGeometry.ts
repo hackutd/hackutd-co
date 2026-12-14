@@ -22,31 +22,6 @@ export function roundCoord(value: number) {
   return Math.round(value * 100) / 100;
 }
 
-type GradientOrbitAxis = Readonly<{
-  amplitude: number;
-  frequency: number;
-  phase: number;
-  rippleAmplitude: number;
-  rippleFrequency: number;
-  ripplePhase: number;
-}>;
-
-export function orbitGradientCoord(
-  origin: number,
-  angle: number,
-  axis: GradientOrbitAxis,
-) {
-  const primary =
-    Math.sin(angle * axis.frequency + axis.phase) * axis.amplitude -
-    Math.sin(axis.phase) * axis.amplitude;
-  const ripple =
-    Math.cos(angle * axis.rippleFrequency + axis.ripplePhase) *
-      axis.rippleAmplitude -
-    Math.cos(axis.ripplePhase) * axis.rippleAmplitude;
-
-  return origin + primary + ripple;
-}
-
 export function precomputeSpineSamples(
   path: SVGPathElement,
   totalLength: number,

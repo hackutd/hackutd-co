@@ -35,6 +35,16 @@ export const SECTION_GRADIENT_SECTIONS = [
   { id: "sponsors", label: "Sponsors" },
 ] as const;
 
+/**
+ * The big blurred section word: pinned to the viewport's lower left, `bottom`
+ * up from its edge, one line of `size` type. The sponsors tower reads both to
+ * fade out just above the word, so change them here rather than in the JSX.
+ */
+export const SECTION_GRADIENT_LABEL = {
+  bottom: "clamp(1rem, 4svh, 3rem)",
+  size: "clamp(3rem, 10vw, 12rem)",
+} as const;
+
 export const SECTION_GRADIENT_MOTION = {
   /**
    * Anchored to the Mission section, which is pulled up by one viewport so its

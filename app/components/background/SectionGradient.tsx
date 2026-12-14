@@ -11,6 +11,7 @@ import sectionGradient from "@/app/assets/background/section-gradient.webp";
 import {
   SECTION_GRADIENT_DATA_ATTR,
   SECTION_GRADIENT_END_ID,
+  SECTION_GRADIENT_LABEL,
   SECTION_GRADIENT_LABEL_DATA_ATTR,
   SECTION_GRADIENT_MOTION,
   SECTION_GRADIENT_SECTIONS,
@@ -373,10 +374,11 @@ export default function SectionGradient() {
       );
 
       if (endSection) {
-        // Keep the final Sponsors artwork intact. As the footer boundary rises
-        // through the viewport, move this inner layer by the same distance;
-        // the footer's opaque surface then cleanly covers everything beneath
-        // its border instead of making the artwork dissolve in place.
+        // The big word and the artwork ride on the footer's top edge: as it
+        // rises through the viewport they move up by the same distance, so the
+        // word stays right above the footer (with the sponsors tower on it,
+        // which scrolls with the page from that same moment) and is never
+        // covered by it.
         gsap.fromTo(
           [pullLayer, labelLayer],
           { y: 0 },
@@ -462,12 +464,13 @@ export default function SectionGradient() {
       </div>
 
       {/* Keep the active label inside the viewport independently of the much
-          larger gradient canvas. It still joins the same footer-pull tween, so
-          the artwork and word leave as one piece at the final separator. */}
+          larger gradient canvas. It joins the artwork's footer pull, so the
+          two ride up on the footer's top edge as one piece. */}
       <div
         ref={labelLayerRef}
-        className="invisible fixed bottom-[clamp(1rem,4svh,3rem)] left-[clamp(1rem,4vw,4rem)] h-0 w-0 opacity-0"
+        className="invisible fixed left-[clamp(1rem,4vw,4rem)] h-0 w-0 opacity-0"
         style={{
+          bottom: SECTION_GRADIENT_LABEL.bottom,
           willChange: prefersReducedMotion ? "auto" : "transform, opacity",
         }}
       >
@@ -475,8 +478,9 @@ export default function SectionGradient() {
           <span
             key={id}
             {...{ [LABEL_DATA_ATTR]: id }}
-            className={`absolute bottom-0 left-0 whitespace-nowrap select-none text-[clamp(3rem,10vw,12rem)] font-black leading-none tracking-[-0.08em] text-white/35 blur-[clamp(2px,0.35vw,5px)] ${index === 0 ? "visible opacity-100" : "invisible opacity-0"}`}
+            className={`absolute bottom-0 left-0 whitespace-nowrap select-none font-black leading-none tracking-[-0.08em] text-white/35 blur-[clamp(2px,0.35vw,5px)] ${index === 0 ? "visible opacity-100" : "invisible opacity-0"}`}
             style={{
+              fontSize: SECTION_GRADIENT_LABEL.size,
               willChange: prefersReducedMotion
                 ? "auto"
                 : "transform, opacity",

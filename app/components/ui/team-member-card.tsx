@@ -108,7 +108,7 @@ export default function TeamMemberCard({
       <div ref={labelRef}>
         <p
           className={cn(
-            "mb-4 text-xs font-medium uppercase tracking-[0.3em] text-muted",
+            "mb-4 text-xs font-medium tracking-[0.3em] text-muted",
             isPositionRight && "text-right",
           )}
         >

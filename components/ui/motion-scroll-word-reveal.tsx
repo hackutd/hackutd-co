@@ -266,14 +266,14 @@ export function ScrollWordReveal({
       >
         <div className="scroll-word-reveal__stage">
           <div ref={layoutRef} className="scroll-word-reveal__layout">
-            <div className="scroll-word-reveal__progress" aria-hidden="true">
-              <span ref={progressRef} />
-            </div>
-
-            <div className="scroll-word-reveal__content">
+            <div className="scroll-word-reveal__progress">
+              <span ref={progressRef} aria-hidden="true" />
               {kicker ? (
                 <p className="scroll-word-reveal__kicker">{kicker}</p>
               ) : null}
+            </div>
+
+            <div className="scroll-word-reveal__content">
               <h2
                 ref={headingRef}
                 id={headingId}

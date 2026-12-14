@@ -247,7 +247,7 @@ export default function Navbar() {
         />
         <FlowButton
           text="Join the Team"
-          href="https://acmutd.typeform.com/hofficer27"
+          href="https://acmutd.typeform.com/hack2027"
           newTab
         />
       </div>
@@ -324,7 +324,7 @@ export default function Navbar() {
         >
           <FlowButton
             text="Join the Team"
-            href="https://acmutd.typeform.com/hofficer27"
+            href="https://acmutd.typeform.com/hack2027"
             newTab
             onClick={() => setIsOpen(false)}
           />
