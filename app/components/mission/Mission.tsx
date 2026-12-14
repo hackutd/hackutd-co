@@ -107,7 +107,8 @@ export default function Mission({ afterStatement }: MissionProps) {
       >
         <ScrollWordReveal
           text={missionContent.statement}
-          kicker={MISSION_WORD_REVEAL.kicker}
+          // Nothing to reveal when reduced motion shows every word at full ink.
+          kicker={prefersReducedMotion ? null : MISSION_WORD_REVEAL.kicker}
           className={MISSION_STATEMENT_CLASS_NAME}
           keyWordDelimiter={MISSION_KEY_WORD_DELIMITER}
           keyWordClassName={MISSION_KEY_WORD_CLASS}

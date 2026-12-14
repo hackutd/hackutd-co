@@ -23,14 +23,14 @@
   width: min(100%, 92rem);
   margin-inline: auto;
   grid-template-columns: 1px minmax(0, 1fr);
-  gap: clamp(1.5rem, 4vw, 4.5rem);
-  align-items: center;
+  gap: clamp(1rem, 2.5vw, 2.75rem);
+  /* Stretch, so the rail is exactly as tall as the statement beside it. */
+  align-items: stretch;
 }
 
 .scroll-word-reveal__progress {
   width: 1px;
-  height: min(72svh, 44rem);
-  overflow: hidden;
+  position: relative;
   border-radius: 9999px;
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
@@ -40,12 +40,7 @@
   width: 100%;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(
-    to bottom,
-    var(--color-purple),
-    var(--color-pink),
-    var(--color-orange)
-  );
+  background: currentColor;
   transform: scaleY(0);
   transform-origin: top center;
   will-change: transform;
@@ -56,13 +51,16 @@
 }
 
 .scroll-word-reveal__kicker {
-  margin-bottom: clamp(1.25rem, 2.5vw, 2.25rem);
+  /* Sits just above the top of the rail, hanging off it to the right. */
+  position: absolute;
+  bottom: calc(100% + 1rem);
+  left: 0;
+  margin: 0;
+  white-space: nowrap;
   font-family: var(--font-satoshi), sans-serif;
   font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.2em;
   line-height: 1;
-  text-transform: uppercase;
   color: color-mix(in srgb, currentColor 54%, transparent);
 }
 
@@ -112,16 +110,11 @@
 
   .scroll-word-reveal__layout {
     grid-template-columns: 1px minmax(0, 1fr);
-    gap: 1.25rem;
-  }
-
-  .scroll-word-reveal__progress {
-    width: 1px;
-    height: min(64svh, 34rem);
+    gap: 1rem;
   }
 
   .scroll-word-reveal__kicker {
-    margin-bottom: 1rem;
+    bottom: calc(100% + 0.75rem);
     font-size: 0.6875rem;
   }
 }
