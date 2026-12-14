@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { getImageProps, type StaticImageData } from "next/image";
 import { useNearViewport } from "@/app/hooks/useNearViewport";
+import { useIsMobile } from "@/app/hooks/useIsMobile";
 import { SECTION_GRADIENT_LABEL } from "../background/sceneConfig";
 import { TOWER_CAMERA } from "./sceneConfig";
 import {
@@ -1278,6 +1279,7 @@ interface ReunionTowerProps {
 export default function ReunionTower({ sponsors }: ReunionTowerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
+  const isMobile = useIsMobile();
 
   // Starting the scene takes a while: GPU context, shader compiles, the glass's
   // environment map, the first upload — the better part of a second in a
@@ -1306,13 +1308,13 @@ export default function ReunionTower({ sponsors }: ReunionTowerProps) {
     <div ref={wrapperRef} className="h-full w-full">
       {shouldMountCanvas && (
         <Canvas
-          // 1x pixels and no MSAA everywhere: on a Retina or 4K display the
-          // extra resolution multiplied the fill cost of a decorative scene.
-          dpr={1}
+          // Phones get no MSAA and 1x pixels; desktop gets a little extra
+          // resolution so the ink outlines stay crisp.
+          dpr={isMobile ? 1 : [1, 1.5]}
           // No tone mapping, so COLORS render as the exact hex values
           flat
           gl={{
-            antialias: false,
+            antialias: !isMobile,
             alpha: true,
             // Decorative and capped at 30fps: no reason to wake a laptop's
             // discrete GPU, which stalls context creation and drains battery.
