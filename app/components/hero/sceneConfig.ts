@@ -347,10 +347,6 @@ export const COMET_TUNING = {
       { offset: "100%", color: "var(--color-purple)" },
     ],
   },
-  glow: {
-    blurStdDev: 24,
-    opacity: 0.28,
-  },
   outline: {
     width: 1,
     opacity: 0.9,
